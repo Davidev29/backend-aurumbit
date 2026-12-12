@@ -34,6 +34,7 @@ services:
       APP_FINANCE_REPORTS_PASSWORD: ${APP_FINANCE_REPORTS_PASSWORD:-dev_finrep_pw}
       APP_AUDIT_APPEND_PASSWORD: ${APP_AUDIT_APPEND_PASSWORD:-dev_audit_append_pw}
       APP_AUDIT_READ_PASSWORD: ${APP_AUDIT_READ_PASSWORD:-dev_audit_read_pw}
+      APP_QUEUE_PASSWORD: ${APP_QUEUE_PASSWORD:-dev_queue_pw}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -47,24 +48,6 @@ services:
       timeout: 3s
       retries: 10
       start_period: 10s
-    networks:
-      - aurum-net
-
-  redis:
-    image: redis:7-alpine
-    container_name: aurum-redis
-    restart: unless-stopped
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
-    volumes:
-      - redisdata:/data
-    command: ["redis-server", "--appendonly", "yes"]
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-      start_period: 5s
     networks:
       - aurum-net
 
@@ -135,7 +118,9 @@ services:
       DATABASE_URL_COMMUNICATIONS: postgresql://app_communications:${APP_COMMUNICATIONS_PASSWORD:-dev_comms_pw}@pgbouncer:6432/aurumbit?schema=communications&pgbouncer=true&connection_limit=15
       DATABASE_URL_FINANCE_REPORTS: postgresql://app_finance_reports:${APP_FINANCE_REPORTS_PASSWORD:-dev_finrep_pw}@pgbouncer:6432/aurumbit?schema=finance&pgbouncer=true&connection_limit=5
       DATABASE_URL_AUDIT_READ: postgresql://app_audit_read:${APP_AUDIT_READ_PASSWORD:-dev_audit_read_pw}@pgbouncer:6432/aurumbit?schema=audit&pgbouncer=true&connection_limit=5
-      REDIS_URL: redis://redis:6379
+      # Fila durável (pg-boss) no schema `queue`: direto no Postgres (sem
+      # pooling de sessão, como o licensing) com a role dedicada app_queue.
+      DATABASE_URL_QUEUE: postgresql://app_queue:${APP_QUEUE_PASSWORD:-dev_queue_pw}@postgres:5432/aurumbit?schema=queue&connection_limit=10
       SMTP_HOST: ${SMTP_HOST:-mailhog}
       SMTP_PORT: ${SMTP_PORT:-1025}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3001}
@@ -157,8 +142,6 @@ services:
         condition: service_healthy
       pgbouncer:
         condition: service_started
-      redis:
-        condition: service_healthy
       mailhog:
         condition: service_started
     healthcheck:
@@ -196,7 +179,7 @@ services:
       DATABASE_URL_COMMUNICATIONS: postgresql://app_communications:${APP_COMMUNICATIONS_PASSWORD:-dev_comms_pw}@pgbouncer:6432/aurumbit?schema=communications&pgbouncer=true&connection_limit=15
       DATABASE_URL_FINANCE_REPORTS: postgresql://app_finance_reports:${APP_FINANCE_REPORTS_PASSWORD:-dev_finrep_pw}@pgbouncer:6432/aurumbit?schema=finance&pgbouncer=true&connection_limit=5
       DATABASE_URL_AUDIT_READ: postgresql://app_audit_read:${APP_AUDIT_READ_PASSWORD:-dev_audit_read_pw}@pgbouncer:6432/aurumbit?schema=audit&pgbouncer=true&connection_limit=5
-      REDIS_URL: redis://redis:6379
+      DATABASE_URL_QUEUE: postgresql://app_queue:${APP_QUEUE_PASSWORD:-dev_queue_pw}@postgres:5432/aurumbit?schema=queue&connection_limit=10
       SMTP_HOST: ${SMTP_HOST:-mailhog}
       SMTP_PORT: ${SMTP_PORT:-1025}
       # API interna (workers aplicam via endpoints internos da API). Sem esta
@@ -212,8 +195,6 @@ services:
         condition: service_healthy
       pgbouncer:
         condition: service_started
-      redis:
-        condition: service_healthy
     # Fase 1: workers sem endpoint HTTP. Healthcheck mínimo = processo node vivo.
     # T4+ poderá expor /health (ex. porta 3002) e trocar por wget HTTP.
     healthcheck:
@@ -296,8 +277,6 @@ services:
 
 volumes:
   pgdata:
-    driver: local
-  redisdata:
     driver: local
   product-images:
     driver: local

@@ -1,9 +1,6 @@
 import { z } from 'zod';
-import {
-  announceQueueDriver,
-  createRedisConnection,
-  requireBullMqQueueCtor,
-} from '../../common/queue/queue-driver';
+import { sendJob } from '@aurum-bit/queue';
+import { announceQueueDriver } from '../../common/queue/queue-driver';
 
 // Filas da automação financeira (PROJECT.md §5):
 // - `finance.bill-pay`: `jobId = finance:bill-pay:<idempotencyKey>`;
@@ -100,38 +97,25 @@ export class InMemoryFinanceAutomationQueue implements FinanceAutomationQueuePor
   }
 }
 
-type BullMqQueueLike = { add(name: string, data: unknown, opts: unknown): Promise<unknown> };
-
-class BullMQFinanceAutomationQueue implements FinanceAutomationQueuePort {
-  private readonly queues = new Map<string, BullMqQueueLike>();
-
-  private q(queue: string): BullMqQueueLike {
-    const existing = this.queues.get(queue);
-    if (existing) return existing;
-    const Ctor = requireBullMqQueueCtor<BullMqQueueLike>(queue);
-    const q = new Ctor(queue, { connection: createRedisConnection(queue) });
-    this.queues.set(queue, q);
-    return q;
-  }
-
+class PostgresFinanceAutomationQueue implements FinanceAutomationQueuePort {
   async add(
     queue: 'finance.bill-pay' | 'finance.auto-charge',
-    name: string,
+    _name: string,
     data: Record<string, unknown>,
     opts: { jobId: string; attempts: number; backoff: { type: 'exponential'; delay: number }; delay?: number },
   ): Promise<unknown> {
-    return this.q(queue).add(name, data, opts);
+    return sendJob(queue, data, { jobId: opts.jobId });
   }
 }
 
 /**
  * Factory do provider `FINANCE_AUTOMATION_QUEUE_PORT`. Com
- * `QUEUE_DRIVER=bullmq` retorna Queues reais; com `memory` (default) retorna
+ * `QUEUE_DRIVER=postgres` (default) persiste no banco; com `memory` retorna
  * no-op (inline já executou).
  */
 export function createFinanceAutomationQueue(): FinanceAutomationQueuePort {
-  if (announceQueueDriver('finance.automation') === 'bullmq') {
-    return new BullMQFinanceAutomationQueue();
+  if (announceQueueDriver('finance.automation') === 'memory') {
+    return new InMemoryFinanceAutomationQueue();
   }
-  return new InMemoryFinanceAutomationQueue();
+  return new PostgresFinanceAutomationQueue();
 }

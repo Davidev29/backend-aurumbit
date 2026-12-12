@@ -1,0 +1,25 @@
+[Unit]
+Description=Aurum Bit workers (Postgres queue)
+After=network.target postgresql.service aurum-api.service
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=aurum
+Group=aurum
+WorkingDirectory=/opt/aurum
+EnvironmentFile=/etc/aurum/workers.env
+ExecStart=/usr/bin/node /opt/aurum/apps/workers/dist/main.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/aurum /opt/aurum/apps/workers/dist
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=aurum-workers
+
+[Install]
+WantedBy=multi-user.target

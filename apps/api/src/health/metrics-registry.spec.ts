@@ -2,7 +2,7 @@ import {
   auditEventsTotal,
   billingReconTotal,
   billingWebhookTotal,
-  bullmqDlqDepth,
+  queueDlqDepth,
   emailSendTotal,
   financeProjectionTotal,
   httpRequestDuration,
@@ -22,7 +22,7 @@ const REQUIRED = [
   'http_requests_total',
   'http_request_duration_seconds',
   'outbox_lag_seconds',
-  'bullmq_dlq_depth',
+  'queue_dlq_depth',
   'billing_recon_total',
   'billing_webhook_total',
   'finance_projection_total',
@@ -65,8 +65,8 @@ describe('metrics-registry (Fase 6)', () => {
     expect(body).toContain('email_send_total{result="sent",template="payment-confirmed"} 1');
     expect(body).toContain('audit_events_total{action="license.issue"} 1');
     expect(body).toContain('outbox_lag_seconds{topic="billing.payment.confirmed.v1"} 3.5');
-    expect(body).toContain('bullmq_dlq_depth{queue="billing.dlq"} 0');
-    expect(body).toContain('bullmq_dlq_depth{queue="comm.dlq"} 0');
+    expect(body).toContain('queue_dlq_depth{queue="billing.dlq"} 0');
+    expect(body).toContain('queue_dlq_depth{queue="comm.dlq"} 0');
   });
 
   it('histograma expõe buckets/sum/count', () => {

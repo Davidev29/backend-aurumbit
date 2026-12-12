@@ -90,6 +90,7 @@ APP_AUDIT_APPEND_PASSWORD="$(rand_b64 24)"
 APP_COMMUNICATIONS_PASSWORD="$(rand_b64 24)"
 APP_FINANCE_REPORTS_PASSWORD="$(rand_b64 24)"
 APP_AUDIT_READ_PASSWORD="$(rand_b64 24)"
+APP_QUEUE_PASSWORD="$(rand_b64 24)"
 INTERNAL_WEBHOOK_KEY="$(rand_hex 32)"     # 64 hex
 INTERNAL_PROJECTION_KEY="$(rand_hex 32)"  # 64 hex
 JWT_SECRET="$(rand_hex 32)"               # 64 hex (>= 16 chars exigidos)
@@ -141,6 +142,7 @@ APP_AUDIT_APPEND_PASSWORD=${APP_AUDIT_APPEND_PASSWORD}
 APP_COMMUNICATIONS_PASSWORD=${APP_COMMUNICATIONS_PASSWORD}
 APP_FINANCE_REPORTS_PASSWORD=${APP_FINANCE_REPORTS_PASSWORD}
 APP_AUDIT_READ_PASSWORD=${APP_AUDIT_READ_PASSWORD}
+APP_QUEUE_PASSWORD=${APP_QUEUE_PASSWORD}
 
 DATABASE_URL_AUTH=postgresql://app_auth:${APP_AUTH_PASSWORD}@localhost:6432/aurumbit?schema=auth&pgbouncer=true&connection_limit=20
 DATABASE_URL_CUSTOMERS=postgresql://app_customers:${APP_CUSTOMERS_PASSWORD}@localhost:6432/aurumbit?schema=customers&pgbouncer=true&connection_limit=15
@@ -153,10 +155,9 @@ DATABASE_URL_AUDIT=postgresql://app_audit_append:${APP_AUDIT_APPEND_PASSWORD}@lo
 DATABASE_URL_COMMUNICATIONS=postgresql://app_communications:${APP_COMMUNICATIONS_PASSWORD}@localhost:6432/aurumbit?schema=communications&pgbouncer=true&connection_limit=15
 DATABASE_URL_FINANCE_REPORTS=postgresql://app_finance_reports:${APP_FINANCE_REPORTS_PASSWORD}@localhost:6432/aurumbit?schema=finance&pgbouncer=true&connection_limit=5
 DATABASE_URL_AUDIT_READ=postgresql://app_audit_read:${APP_AUDIT_READ_PASSWORD}@localhost:6432/aurumbit?schema=audit&pgbouncer=true&connection_limit=5
+DATABASE_URL_QUEUE=postgresql://app_queue:${APP_QUEUE_PASSWORD}@localhost:5432/aurumbit?schema=queue&connection_limit=10
 MIGRATOR_DATABASE_URL=postgresql://migrator:${MIGRATOR_PASSWORD}@localhost:5432/aurumbit
 DATABASE_URL=postgresql://app_auth:${APP_AUTH_PASSWORD}@localhost:6432/aurumbit?schema=auth&pgbouncer=true&connection_limit=20
-
-REDIS_URL=redis://localhost:6379
 
 JWT_SECRET=${JWT_SECRET}
 JWT_ISS=aurum-bit

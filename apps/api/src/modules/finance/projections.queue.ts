@@ -11,11 +11,7 @@
  */
 
 import { z } from 'zod';
-import {
-  announceQueueDriver,
-  createRedisConnection,
-  requireBullMqQueueCtor,
-} from '../../common/queue/queue-driver';
+import { announceQueueDriver, PostgresJobQueue } from '../../common/queue/queue-driver';
 
 export const FINANCE_PROJECTION_QUEUE = 'finance.projection.compute';
 export const FINANCE_DLQ = 'finance.dlq';
@@ -60,7 +56,7 @@ export interface ProjectionQueuePort {
     name: string,
     data: FinanceProjectionJobData,
     opts: { jobId: string; attempts: number; backoff: { type: 'exponential'; delay: number } },
-  ): Promise<{ id: string }>;
+  ): Promise<{ id: string } | null>;
 }
 
 export const PROJECTION_QUEUE = 'FINANCE_PROJECTION_QUEUE';
@@ -78,13 +74,10 @@ export class InMemoryProjectionQueue implements ProjectionQueuePort {
   }
 }
 
-/** Ctor carregado por `requireBullMqQueueCtor` só no driver `bullmq`. */
+/** Fila durável no banco no driver `postgres` (default). */
 export function createProjectionQueue(): ProjectionQueuePort {
-  if (announceQueueDriver(FINANCE_PROJECTION_QUEUE) === 'bullmq') {
-    const Ctor = requireBullMqQueueCtor<ProjectionQueuePort>(FINANCE_PROJECTION_QUEUE);
-    return new Ctor(FINANCE_PROJECTION_QUEUE, {
-      connection: createRedisConnection(FINANCE_PROJECTION_QUEUE),
-    });
+  if (announceQueueDriver(FINANCE_PROJECTION_QUEUE) === 'memory') {
+    return new InMemoryProjectionQueue();
   }
-  return new InMemoryProjectionQueue();
+  return new PostgresJobQueue<FinanceProjectionJobData>(FINANCE_PROJECTION_QUEUE);
 }

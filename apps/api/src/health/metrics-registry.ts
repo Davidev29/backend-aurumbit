@@ -4,7 +4,7 @@
 // exposition HTTP até a API depender do lib via workspace).
 // Nomes lógicos (PROJECT §5) → Prometheus (`*` = label):
 // - http_requests_total{method,route,status} + http_request_duration_seconds{*}
-// - outbox_lag_seconds{topic} · bullmq_dlq_depth{queue}
+// - outbox_lag_seconds{topic} · queue_dlq_depth{queue}
 // - billing_recon_total{result} · billing_webhook_total{result}
 // - finance_projection_total{result}
 // - retention_runs_total{job,result} · retention_purged_total{job}
@@ -102,7 +102,7 @@ function help(name: string, doc: string, type: 'counter' | 'gauge' | 'histogram'
 export const httpRequestsTotal = new Counter();
 export const httpRequestDuration = new Histogram();
 export const outboxLagSeconds = new Gauge();
-export const bullmqDlqDepth = new Gauge();
+export const queueDlqDepth = new Gauge();
 export const billingReconTotal = new Counter();
 export const billingWebhookTotal = new Counter();
 export const financeProjectionTotal = new Counter();
@@ -122,7 +122,7 @@ export function setOutboxLag(topic: string, seconds: number): void {
 }
 
 export function setDlqDepth(queue: string, depth: number): void {
-  bullmqDlqDepth.set({ queue }, Math.max(0, depth));
+  queueDlqDepth.set({ queue }, Math.max(0, depth));
 }
 
 /** Zera séries conhecidas no boot para os dashboards verem `0` antes do 1º evento. */
@@ -144,7 +144,7 @@ export function resetMetricsForTests(): void {
   ]) {
     c.reset();
   }
-  for (const g of [outboxLagSeconds, bullmqDlqDepth]) g.reset();
+  for (const g of [outboxLagSeconds, queueDlqDepth]) g.reset();
   httpRequestDuration.reset();
 }
 
@@ -166,8 +166,8 @@ export function metricsExposition(): string {
       ...outboxLagSeconds.samples('outbox_lag_seconds'),
     ].join('\n'),
     [
-      help('bullmq_dlq_depth', 'Mensagens na DLQ por fila BullMQ.', 'gauge'),
-      ...bullmqDlqDepth.samples('bullmq_dlq_depth'),
+      help('queue_dlq_depth', 'Mensagens na DLQ por fila BullMQ.', 'gauge'),
+      ...queueDlqDepth.samples('queue_dlq_depth'),
     ].join('\n'),
     [
       help('billing_recon_total', 'Reconciliacoes Asaas por resultado (PROJECT.md secao 5).', 'counter'),

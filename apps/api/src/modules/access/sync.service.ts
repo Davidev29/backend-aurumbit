@@ -12,7 +12,6 @@
 
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import Redis from 'ioredis';
 import { ACCESS_POOL } from './access-pool.provider';
 import { accessCacheKeys } from './evaluator.transitions';
 import {
@@ -35,41 +34,14 @@ export interface CacheInvalidator {
   invalidate(keys: string[]): Promise<number>;
 }
 
-/** DEL best-effort no Redis; sem REDIS_URL vira no-op (nunca fonte definitiva). */
-export class RedisCacheInvalidator implements CacheInvalidator {
-  private redis: Redis | null = null;
-  private cooldownUntil = 0;
-
-  private client(): Redis | null {
-    if (!process.env.REDIS_URL || Date.now() < this.cooldownUntil) return null;
-    if (!this.redis) {
-      this.redis = new Redis(process.env.REDIS_URL, {
-        lazyConnect: true,
-        connectTimeout: 2000,
-        maxRetriesPerRequest: 1,
-        enableReadyCheck: false,
-      });
-      this.redis.on('error', () => undefined);
-    }
-    return this.redis;
-  }
-
-  async invalidate(keys: string[]): Promise<number> {
-    const client = this.client();
-    if (!client || keys.length === 0) return 0;
-    try {
-      if (client.status !== 'ready') await client.connect();
-      return (await client.del(...keys)) as number;
-    } catch {
-      this.cooldownUntil = Date.now() + 5_000;
-      try {
-        this.redis?.disconnect();
-      } catch {
-        // teardown best-effort
-      }
-      this.redis = null;
-      return 0;
-    }
+/**
+ * Invalidação de cache sem Redis: o cache do check-access é por processo e
+ * expira em 60s. Este invalidator é no-op explícito (nunca fonte definitiva);
+ * a invalidação real por chave virá pelo outbox access.* quando o relay ligar.
+ */
+export class MemoryCacheInvalidator implements CacheInvalidator {
+  async invalidate(_keys: string[]): Promise<number> {
+    return 0;
   }
 }
 
@@ -100,7 +72,7 @@ export type HandleResult =
 @Injectable()
 export class LicensingSyncService {
   private readonly log = new Logger(LicensingSyncService.name);
-  private cache: CacheInvalidator = new RedisCacheInvalidator();
+  private cache: CacheInvalidator = new MemoryCacheInvalidator();
   private licensingDb: SqlRunner | null = null;
 
   constructor(@Inject(ACCESS_POOL) private readonly db: SqlRunner) {}

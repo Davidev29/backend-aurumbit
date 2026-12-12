@@ -20,9 +20,9 @@
 #     `docker images --format '{{.Repository}}:{{.Tag}}' | grep aurum` e
 #     `docker rmi` nas tags antigas, nunca na tag em uso nem em `:local`).
 #
-# Dimensionamento (mem_limit abaixo): limites somam ~4,3 GB nos serviços
-# de vida longa (api 1g + workers 1g + postgres 1g + admin/portal 512m cada +
-# redis 256m; migrate 512m é transitório, mailhog 128m é só dev). Limite não
+# Dimensionamento (mem_limit abaixo): limites somam ~4 GB nos serviços
+# de vida longa (api 1g + workers 1g + postgres 1g + admin/portal 512m cada;
+# migrate 512m é transitório, mailhog 128m é só dev). Limite não
 # é uso real (Node/PG usam menos), mas o teto deve caber na VPS:
 # piso 4 GB **com swap obrigatório** (ex.: 4 GB via fallocate + swapon +
 # fstab), confortável 8 GB. Sem swap, OOM-killer derruba api/workers sob pico.
@@ -38,18 +38,6 @@ services:
         max-size: "10m"
         max-file: "5"
     mem_limit: 1g # maior consumidor estável; ver nota de swap/VPS no topo.
-    networks:
-      - aurum-net
-
-  redis:
-    restart: unless-stopped
-    ports: !override ["127.0.0.1:${REDIS_PORT:-6379}:6379"] # só loopback.
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "5"
-    mem_limit: 256m # cache/filas; estouro = evict, não crash (maxmemory policy no comando do base).
     networks:
       - aurum-net
 
@@ -145,8 +133,6 @@ services:
     depends_on: !override # cadeia saudável postgres→migrate→api (sem mailhog: dev-only).
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_healthy
       migrate:
         condition: service_completed_successfully
     logging:
@@ -172,8 +158,6 @@ services:
       API_BASE_URL: ${API_BASE_URL:-http://api:3000}
     depends_on: !override # sem migrate concluído, worker não parte (evita outbox órfã).
       postgres:
-        condition: service_healthy
-      redis:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully

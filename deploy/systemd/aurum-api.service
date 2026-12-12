@@ -1,0 +1,25 @@
+[Unit]
+Description=Aurum Bit API (NestJS)
+After=network.target postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=aurum
+Group=aurum
+WorkingDirectory=/opt/aurum
+EnvironmentFile=/etc/aurum/api.env
+ExecStart=/usr/bin/node /opt/aurum/apps/api/dist/main.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/aurum /opt/aurum/apps/api/dist
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=aurum-api
+
+[Install]
+WantedBy=multi-user.target

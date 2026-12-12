@@ -56,7 +56,8 @@ audit_events_exists() { # 0=existe 1=ausente 2=não verificável
   if [ -n "$MIG_URL_BASELINE" ] && command -v psql >/dev/null 2>&1; then
     out="$(psql -tAX -v ON_ERROR_STOP=1 "$MIG_URL_BASELINE" -c "$q" 2>/dev/null)" || return 2
   elif [ -n "$MIG_URL_BASELINE" ] && command -v docker >/dev/null 2>&1; then
-    # Sem `psql` no PATH (ex.: Windows dev), vai pelo container do Postgres.
+    # Mantido por compatibilidade (ambientes legados com Postgres em container):
+    # sem `psql` no PATH, vai pelo container do Postgres.
     out="$(printf '%s\n' "$q" | docker exec -i \
       -e PGPASSWORD="${MIGRATOR_PASSWORD:-dev_migrator_pw}" "${PG_CONTAINER:-aurum-postgres}" \
       psql -tAX -v ON_ERROR_STOP=1 -U migrator -d aurumbit 2>/dev/null)" || return 2

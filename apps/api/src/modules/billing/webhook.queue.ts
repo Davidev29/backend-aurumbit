@@ -13,11 +13,7 @@
  */
 
 import { z } from 'zod';
-import {
-  announceQueueDriver,
-  createRedisConnection,
-  requireBullMqQueueCtor,
-} from '../../common/queue/queue-driver';
+import { announceQueueDriver, PostgresJobQueue } from '../../common/queue/queue-driver';
 
 export const BILLING_WEBHOOK_QUEUE = 'billing.webhook.apply';
 export const BILLING_DLQ = 'billing.dlq';
@@ -82,15 +78,14 @@ export class InMemoryWebhookQueue implements WebhookQueuePort {
 }
 
 /**
- * Factory do provider `WEBHOOK_QUEUE`. Com `QUEUE_DRIVER=bullmq` retorna Queue
- * real (`billing.webhook.apply`); com `memory` (default) retorna no-op — o
- * controller continua 200 (PROJECT.md §5: ack <2s, nunca bloqueia).
+ * Factory do provider `WEBHOOK_QUEUE`. Com `QUEUE_DRIVER=postgres` (default)
+ * persiste no schema `queue` do próprio banco (`billing.webhook.apply`); com
+ * `memory` retorna no-op — o controller continua 200 (PROJECT.md §5:
+ * ack <2s, nunca bloqueia; falha de fila é logada e engolida).
  */
 export function createWebhookQueue(): WebhookQueuePort {
-  if (announceQueueDriver(BILLING_WEBHOOK_QUEUE) === 'bullmq') {
-    const Ctor = requireBullMqQueueCtor<WebhookQueuePort>(BILLING_WEBHOOK_QUEUE);
-    // ioredis lazy: Queue só conecta no 1º add (seguro no boot/build).
-    return new Ctor(BILLING_WEBHOOK_QUEUE, { connection: createRedisConnection(BILLING_WEBHOOK_QUEUE) });
+  if (announceQueueDriver(BILLING_WEBHOOK_QUEUE) === 'memory') {
+    return new InMemoryWebhookQueue();
   }
-  return new InMemoryWebhookQueue();
+  return new PostgresJobQueue<WebhookJobData>(BILLING_WEBHOOK_QUEUE);
 }

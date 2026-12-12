@@ -38,6 +38,8 @@ CREATE SCHEMA IF NOT EXISTS billing;
 CREATE SCHEMA IF NOT EXISTS finance;
 CREATE SCHEMA IF NOT EXISTS audit;
 CREATE SCHEMA IF NOT EXISTS communications;
+-- Fila durável (pg-boss) — schema próprio, acessível SÓ pela role app_queue.
+CREATE SCHEMA IF NOT EXISTS queue;
 
 -- ---------------------------------------------------------------------------
 -- 2. Hardening de defaults (PG15+ já remove CREATE do PUBLIC; reafirmar)
@@ -90,6 +92,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_audit_read') THEN
     CREATE ROLE app_audit_read WITH LOGIN CONNECTION LIMIT 5;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_queue') THEN
+    CREATE ROLE app_queue WITH LOGIN CONNECTION LIMIT 15;
+  END IF;
 END
 $$;
 
@@ -108,6 +113,7 @@ ALTER ROLE app_finance WITH LOGIN CONNECTION LIMIT 20 PASSWORD :'app_finance_pas
 ALTER ROLE app_finance_reports WITH LOGIN CONNECTION LIMIT 5 PASSWORD :'app_finance_reports_password';
 ALTER ROLE app_audit_append WITH LOGIN CONNECTION LIMIT 20 PASSWORD :'app_audit_append_password';
 ALTER ROLE app_audit_read WITH LOGIN CONNECTION LIMIT 5 PASSWORD :'app_audit_read_password';
+ALTER ROLE app_queue WITH LOGIN CONNECTION LIMIT 15 PASSWORD :'app_queue_password';
 
 -- ---------------------------------------------------------------------------
 -- 5. CONNECT no banco
@@ -123,6 +129,7 @@ GRANT CONNECT ON DATABASE aurumbit TO app_access, app_licensing;
 GRANT CONNECT ON DATABASE aurumbit TO app_billing, app_communications;
 GRANT CONNECT ON DATABASE aurumbit TO app_finance, app_finance_reports;
 GRANT CONNECT ON DATABASE aurumbit TO app_audit_append, app_audit_read;
+GRANT CONNECT ON DATABASE aurumbit TO app_queue;
 
 -- ---------------------------------------------------------------------------
 -- 6. Tabelas append-only de auditoria, particionadas POR RANGE ("createdAt")
@@ -222,6 +229,9 @@ GRANT USAGE ON SCHEMA billing TO app_billing;
 GRANT USAGE ON SCHEMA communications TO app_communications;
 GRANT USAGE ON SCHEMA finance TO app_finance, app_finance_reports;
 GRANT USAGE ON SCHEMA audit TO app_audit_append, app_audit_read;
+-- Fila (pg-boss): a role da fila é dona do schema `queue` (CREATE p/ migrations
+-- do pg-boss no boot; sem acesso a nenhum schema de domínio).
+GRANT USAGE, CREATE ON SCHEMA queue TO app_queue;
 
 -- ---------------------------------------------------------------------------
 -- 8. DML em tabelas/sequências existentes

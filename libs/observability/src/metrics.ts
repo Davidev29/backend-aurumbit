@@ -85,8 +85,8 @@ export const outboxLagSeconds = new Gauge({
 });
 
 /** Profundidade da DLQ por fila BullMQ (alerta quando > 0). */
-export const bullmqDlqDepth = new Gauge({
-  name: "bullmq_dlq_depth",
+export const queueDlqDepth = new Gauge({
+  name: "queue_dlq_depth",
   help: "Fase 6: mensagens na DLQ por fila BullMQ.",
   labelNames: ["queue"] as const,
   registers: [registry],
@@ -157,7 +157,7 @@ export function setOutboxLag(topic: string, seconds: number): void {
 }
 
 export function setDlqDepth(queue: string, depth: number): void {
-  bullmqDlqDepth.set({ queue }, Math.max(0, depth));
+  queueDlqDepth.set({ queue }, Math.max(0, depth));
 }
 
 export function incBillingRecon(result: "checked" | "diverged" | "completed"): void {

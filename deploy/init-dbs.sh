@@ -23,6 +23,7 @@ APP_FINANCE_PASSWORD="${APP_FINANCE_PASSWORD:-dev_finance_pw}"
 APP_FINANCE_REPORTS_PASSWORD="${APP_FINANCE_REPORTS_PASSWORD:-dev_finrep_pw}"
 APP_AUDIT_APPEND_PASSWORD="${APP_AUDIT_APPEND_PASSWORD:-dev_audit_append_pw}"
 APP_AUDIT_READ_PASSWORD="${APP_AUDIT_READ_PASSWORD:-dev_audit_read_pw}"
+APP_QUEUE_PASSWORD="${APP_QUEUE_PASSWORD:-dev_queue_pw}"
 
 # init-consolidated.sql: no container vive em /opt (mount do compose);
 # fora do container, cai para o mesmo diretório deste script.
@@ -54,7 +55,8 @@ psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" -f "$SQL_FILE" \
   -v app_finance_password="$APP_FINANCE_PASSWORD" \
   -v app_finance_reports_password="$APP_FINANCE_REPORTS_PASSWORD" \
   -v app_audit_append_password="$APP_AUDIT_APPEND_PASSWORD" \
-  -v app_audit_read_password="$APP_AUDIT_READ_PASSWORD"
+  -v app_audit_read_password="$APP_AUDIT_READ_PASSWORD" \
+  -v app_queue_password="$APP_QUEUE_PASSWORD"
 
 # Banco de sombra do Prisma (DEV): `prisma migrate dev` e `migrate diff
 # --from-migrations` exigem um shadow database. O role `migrator` NAO tem

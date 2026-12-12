@@ -12,11 +12,7 @@
  */
 
 import { z } from 'zod';
-import {
-  announceQueueDriver,
-  createRedisConnection,
-  requireBullMqQueueCtor,
-} from '../../common/queue/queue-driver';
+import { announceQueueDriver, PostgresJobQueue } from '../../common/queue/queue-driver';
 
 export const FINANCE_SYNC_QUEUE = 'finance.sync';
 export const FINANCE_DLQ = 'finance.dlq';
@@ -79,14 +75,12 @@ export class InMemoryFinanceSyncQueue implements FinanceSyncQueuePort {
 }
 
 /**
- * Factory do provider `FINANCE_SYNC_QUEUE_PORT`. Com `QUEUE_DRIVER=bullmq`
- * retorna Queue real (`finance.sync`); com `memory` (default) retorna no-op.
+ * Factory do provider `FINANCE_SYNC_QUEUE_PORT`. Com `QUEUE_DRIVER=postgres`
+ * (default) persiste no banco (`finance.sync`); com `memory` retorna no-op.
  */
 export function createFinanceSyncQueue(): FinanceSyncQueuePort {
-  if (announceQueueDriver(FINANCE_SYNC_QUEUE) === 'bullmq') {
-    const Ctor = requireBullMqQueueCtor<FinanceSyncQueuePort>(FINANCE_SYNC_QUEUE);
-    // ioredis lazy: Queue só conecta no 1º add (seguro no boot/build).
-    return new Ctor(FINANCE_SYNC_QUEUE, { connection: createRedisConnection(FINANCE_SYNC_QUEUE) });
+  if (announceQueueDriver(FINANCE_SYNC_QUEUE) === 'memory') {
+    return new InMemoryFinanceSyncQueue();
   }
-  return new InMemoryFinanceSyncQueue();
+  return new PostgresJobQueue<FinanceSyncJobData>(FINANCE_SYNC_QUEUE);
 }

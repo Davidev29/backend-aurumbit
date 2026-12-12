@@ -1,0 +1,27 @@
+[Unit]
+Description=Aurum Bit admin (Next.js standalone)
+After=network.target aurum-api.service
+Requires=aurum-api.service
+
+[Service]
+Type=simple
+User=aurum
+Group=aurum
+WorkingDirectory=/opt/aurum/apps/admin
+EnvironmentFile=/etc/aurum/admin.env
+Environment=PORT=3001
+Environment=HOSTNAME=127.0.0.1
+ExecStart=/usr/bin/node /opt/aurum/apps/admin/.next/standalone/server.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/aurum /opt/aurum/apps/admin/.next
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=aurum-admin
+
+[Install]
+WantedBy=multi-user.target

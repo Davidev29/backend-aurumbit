@@ -1,5 +1,4 @@
 import { Controller, Get, HttpCode, ServiceUnavailableException } from '@nestjs/common';
-import Redis from 'ioredis';
 import { Client } from 'pg';
 import { Public } from '../common/decorators/public.decorator';
 import { dlqStore } from '../modules/admin/dlq-store';
@@ -8,7 +7,6 @@ import { dlqReadyStatus, type DlqReadyStatus } from './health-dlq';
 type ReadyBody = {
   status: 'ok' | 'error';
   postgres: 'up' | 'down';
-  redis: 'up' | 'down';
   /** Profundidade DLQ (warn quando >0; nunca causa 503 sozinha — ver health-dlq.ts). */
   dlq: DlqReadyStatus;
 };
@@ -34,27 +32,6 @@ async function checkPostgres(): Promise<boolean> {
   }
 }
 
-async function checkRedis(): Promise<boolean> {
-  const redis = new Redis(process.env.REDIS_URL ?? '', {
-    lazyConnect: true,
-    connectTimeout: 2000,
-    maxRetriesPerRequest: 1,
-    enableReadyCheck: true,
-  });
-  try {
-    await redis.connect();
-    return (await redis.ping()) === 'PONG';
-  } catch {
-    return false;
-  } finally {
-    try {
-      redis.disconnect();
-    } catch {
-      // ignore — probe best-effort
-    }
-  }
-}
-
 @Controller('health')
 export class HealthController {
   // Liveness: sem dependências, sempre 200 se o processo está vivo.
@@ -66,7 +43,7 @@ export class HealthController {
     return { status: 'ok' };
   }
 
-  // Readiness: 200 só com PG+Redis up; senão 503 com envelope de diagnóstico.
+  // Readiness: 200 só com PG up; senão 503 com envelope de diagnóstico.
   // Fase 9: checa DATABASE_URL (role app_auth no schema auth via PgBouncer) —
   // cobre 1 banco aurumbit + pooler no caminho; 9 schemas cobertos por
   // backup-check.sh + verify-dbs.sh (não cabe 9 probes no hot path do ready).
@@ -78,12 +55,11 @@ export class HealthController {
   @Get('ready')
   @HttpCode(200)
   async ready(): Promise<ReadyBody> {
-    const [pg, rd] = await Promise.all([checkPostgres(), checkRedis()]);
+    const pg = await checkPostgres();
     const dlq = dlqReadyStatus(dlqStore.depth());
     const body: ReadyBody = {
-      status: pg && rd ? 'ok' : 'error',
+      status: pg ? 'ok' : 'error',
       postgres: pg ? 'up' : 'down',
-      redis: rd ? 'up' : 'down',
       dlq,
     };
     if (body.status !== 'ok') throw new ServiceUnavailableException(body);

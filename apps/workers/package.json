@@ -13,9 +13,9 @@
     "test": "ts-node --transpile-only src/queues/licensing.issue.spec.ts && ts-node --transpile-only src/queues/outbox.relay.spec.ts"
   },
   "dependencies": {
-    "bullmq": "^5.12.0",
+    "@aurum-bit/queue": "workspace:*",
     "dotenv": "^16.4.5",
-    "ioredis": "^5.4.1",
+    "pg-boss": "^12.41.0",
     "pino": "^9.6.0",
     "zod": "^3.23.8"
   },

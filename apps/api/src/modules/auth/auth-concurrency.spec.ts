@@ -419,7 +419,7 @@ describe('D2-3 chave do segredo MFA é dedicada e rotacionável', () => {
 // ===========================================================================
 
 describe('D2-4 segredos placeholder não passam na validação', () => {
-  const base = { DATABASE_URL: 'postgres://u:p@localhost:5432/db', REDIS_URL: 'redis://localhost:6379' };
+  const base = { DATABASE_URL: 'postgres://u:p@localhost:5432/db' };
 
   it('rejeita o JWT_SECRET do .env.example (TROCAR_*, 39 chars, passava em min(16))', () => {
     expect(() => validateEnv({ ...base, JWT_SECRET: 'TROCAR_JWT_SECRET_GERADO_MIN_32_BYTES' })).toThrow(/placeholder/);
@@ -474,7 +474,7 @@ describe('D2-4 segredos placeholder não passam na validação', () => {
 // ===========================================================================
 
 describe('P0-2 AUTH_JWT_SECRET divergente de JWT_SECRET aborta o boot', () => {
-  const base = { DATABASE_URL: 'postgres://u:p@localhost:5432/db', REDIS_URL: 'redis://localhost:6379' };
+  const base = { DATABASE_URL: 'postgres://u:p@localhost:5432/db' };
   const JWT_A = '9f3a7c1bd4e280f65a1c9d38e7b04f2615ad93c7e8b120d6f349ac5710be82df';
   const JWT_B = '19366c31d0752fa6e08a2add9e66c9a1551b3d85a4e26b759238a056a0fc657c';
 

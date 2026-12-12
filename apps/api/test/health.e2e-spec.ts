@@ -30,15 +30,15 @@ describe('Health (e2e)', () => {
     });
   });
 
-  it('/health/ready (GET) → 200|503 com envelope postgres/redis', async () => {
+  it('/health/ready (GET) → 200|503 com envelope postgres/dlq', async () => {
     await request(app!.getHttpServer())
       .get('/health/ready')
       .expect((res) => {
         if (![200, 503].includes(res.status)) {
           throw new Error(`ready: status inesperado ${res.status}: ${JSON.stringify(res.body)}`);
         }
-        if (!('postgres' in (res.body ?? {})) || !('redis' in (res.body ?? {}))) {
-          throw new Error(`ready: envelope sem postgres/redis: ${JSON.stringify(res.body)}`);
+        if (!('postgres' in (res.body ?? {})) || !('dlq' in (res.body ?? {}))) {
+          throw new Error(`ready: envelope sem postgres/dlq: ${JSON.stringify(res.body)}`);
         }
       });
   });

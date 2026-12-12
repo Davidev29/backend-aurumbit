@@ -57,7 +57,9 @@ const envSchema = z
     PORT: z.coerce.number().int().positive().default(3000),
     CORS_ORIGINS: z.string().default('http://localhost:3001'),
     DATABASE_URL: z.string().url('DATABASE_URL deve ser uma URL Postgres válida'),
-    REDIS_URL: z.string().min(1, 'REDIS_URL é obrigatório'),
+    // Fila durável (pg-boss) no schema `queue`: role dedicada `app_queue`.
+    // Ausente = usa DATABASE_URL (dev). Nunca é lida pelo app fora da fila.
+    DATABASE_URL_QUEUE: z.string().url().optional(),
     // Bancos por domínio (pools PG leem `process.env` direto; o schema precisa
     // declarar p/ o ConfigModule repassar — zod remove chaves desconhecidas).
     DATABASE_URL_AUTH: z.string().url().optional(),
@@ -118,16 +120,15 @@ const envSchema = z
       }),
     SWAGGER_PATH: z.string().min(1).optional(),
     OPENAPI_SPEC_PATH: z.string().min(1).optional(),
-    // Driver das filas BullMQ da API (achado N1). `memory` (default) = fila
-    // in-memory e nada vai ao Redis (o boot registra o driver em produção como
-    // ERROR); `bullmq` = Queue real, exige Redis de pé. Ligar junto com o
-    // wiring dos workers (decisão D-B: "não ativar o pipeline").
+    // Driver das filas da API. `postgres` (default) = fila durável no banco
+    // (pg-boss, schema `queue`); `memory` = in-memory, só testes/dev (o boot
+    // registra ERROR se usado em produção).
     QUEUE_DRIVER: z
       .string()
       .optional()
       .transform((v) => v?.trim().toLowerCase())
-      .refine((v) => v === undefined || ['memory', 'bullmq'].includes(v), {
-        message: 'QUEUE_DRIVER deve ser memory|bullmq',
+      .refine((v) => v === undefined || ['memory', 'postgres'].includes(v), {
+        message: 'QUEUE_DRIVER deve ser memory|postgres',
       }),
   })
   .superRefine((val, ctx) => {
