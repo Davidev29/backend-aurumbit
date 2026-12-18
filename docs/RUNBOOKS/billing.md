@@ -52,8 +52,8 @@ Inspeção: `GET /v1/billing/outbox|emails|license-hooks|receipts|alerts|metrics
   **só após** enfileirar (crash antes = republica; consumidor idempotente
   descarta o replay). Domínios: auth, customers, products, access, licensing,
   **billing**, finance, audit, communications (1 DB cada).
-- Tick no workers (`outbox.relay`, 30s; **TODO**: injetar Pools reais
-  `DATABASE_URL_*` — hoje roda vazio p/ não publicar fantasma).
+- Tick no workers (`outbox.relay`, 30s) drena as outboxes do schema único via
+  Prisma (`prismaOutboxStore`).
 
 ## 5. DLQ e replay manual
 

@@ -23,8 +23,8 @@ respondem 503 fail-closed.
 ## `NEXT_PUBLIC_*` assam no build
 
 `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_SITE_URL` entram no bundle no `next build`.
-Trocar valor exige **rebuild + redeploy** das imagens portal/admin (build sempre
-no Linux — CI/VPS).
+Trocar valor exige **rebuild + restart** dos serviços portal/admin (build
+sempre no Linux — CI/VPS).
 
 ## Gitleaks
 

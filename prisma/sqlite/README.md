@@ -65,9 +65,6 @@ temporário e o serviço roda contra Prisma de verdade (sem mock de SQL).
 
 ## Próximos passos
 
-- Aposentar o tooling de migração por schema de domínio (`deploy/scripts`,
-  `deploy/init-*`, compose/pgbouncer) quando o deploy nativo estiver
-  consolidado.
 - Exercitar restore do backup (`deploy/scripts/sqlite-backup.sh`) num ambiente
   limpo, em caráter recorrente.
 

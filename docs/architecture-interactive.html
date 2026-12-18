@@ -190,7 +190,7 @@ const EPS=[
 function draw(){$("#rows").innerHTML=EPS.filter(e=>(!$("#dom").value||e[2]===$("#dom").value)&&(!$("#met").value||e[0]===$("#met").value)&&((e[1]+e[3]).toLowerCase().includes($("#q").value.toLowerCase()))).map(e=>`<tr><td><b>${e[0]}</b></td><td><code>${e[1]}</code></td><td>${e[2]}</td><td>${e[3]}</td></tr>`).join("")||`<tr><td colspan=4 class=mut>Sem match — ver .planning/ENDPOINTS-INVENTORY.md (139).</td></tr>`}
 ["q","dom","met"].forEach(id=>$("#"+id).oninput=draw);draw();
 // how
-const CMDS=["cp .env.example .env","docker compose -f deploy/docker-compose.yml up --build -d","bash deploy/scripts/migrate-all.sh","bash deploy/scripts/seed-all.sh","curl -f http://localhost:3000/health/ready","npm --prefix apps/api run test && npm --prefix apps/api run test:e2e","node deploy/load/smoke.js --base http://localhost:3000"];
+const CMDS=["cp .env.example .env","pnpm install","pnpm sqlite:generate","pnpm sqlite:migrate","pnpm dev","curl -f http://localhost:3000/health/ready","npm --prefix apps/api run test && npm --prefix apps/api run test:e2e","node deploy/load/smoke.js --base http://localhost:3000"];
 $("#cmds").innerHTML=CMDS.map(c=>`<div class=k><button class="btn ghost copy" onclick="navigator.clipboard.writeText('${c}')">copiar</button><code>${c}</code></div>`).join("");
 </script>
 </body>

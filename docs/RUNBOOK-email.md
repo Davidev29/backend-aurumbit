@@ -78,9 +78,8 @@ Ele lê o token mais recente do outbox e imprime o link pronto de
 
 ## Correções necessárias (nenhuma foi aplicada)
 
-1. **Injetar pools reais no relay** — `apps/workers/src/main.ts`: usar
-   `DATABASE_URL_AUTH`, `DATABASE_URL_BILLING`, … por domínio em vez do stub
-   (mesmo padrão de `auth-pool.provider.ts`).
+1. **Relay no runtime SQLite** — `apps/workers/src/main.ts` drena as outboxes do
+   schema único via Prisma (`prismaOutboxStore`), sem pools por domínio.
 2. **Unificar o nome da fila** — `communications.send` → `comm.email.send` (ou
    vice-versa), e o jobId `eventId`.
 3. **Ligar o worker ao handler real** — instanciar `ResendClient`

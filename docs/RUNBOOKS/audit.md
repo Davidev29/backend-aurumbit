@@ -1,109 +1,74 @@
-# Runbook — Auditoria append-only (Fase 9, E6)
+# Runbook — Auditoria append-only (SQLite)
 
 Fonte normativa: `PROJECT.md` §§2/4, `docs/LGPD.md` (§1, linha Audit — 5 anos),
-`prisma/audit/migrations/0001_baseline` + `0002_fase9_security_event`,
+`prisma/audit/schema.prisma`, migration `20261218090000_audit_append_only`,
 helper `apps/api/src/modules/audit/security-events.ts`.
 
-Tabelas (banco `audit`, schema `audit`, particionadas por `RANGE ("createdAt")`):
+Tabelas no banco SQLite único:
 
-| Tabela | Conteúdo | PK real (DDL) |
-|---|---|---|
-| `audit.audit_events` | trilha de negócio (`license.reveal`, `finance.*`, `dlq.*`…) | `("createdAt", id)` |
-| `audit.security_events` | trilha de segurança (6 tipos CHECK: `LOGIN_FAILED`, `MFA_FAILED`, `TOKEN_ROTATED`, `DEVICE_BLOCKED`, `CLONE_SUSPECT`, `KEY_REVEALED`) | `("createdAt", id)` |
+| Tabela | Conteúdo |
+|---|---|
+| `audit_audit_events` | trilha de negócio (`license.reveal`, `finance.*`, `dlq.*`…) |
+| `audit_security_events` | trilha de segurança (6 tipos: `LOGIN_FAILED`, `MFA_FAILED`, `TOKEN_ROTATED`, `DEVICE_BLOCKED`, `CLONE_SUSPECT`, `KEY_REVEALED`) |
 
 Regra de ouro: **append-only — a aplicação NUNCA faz UPDATE/DELETE.**
-O papel da app (`app_audit_append`) tem **só `INSERT` + `SELECT`**; qualquer
-`UPDATE`/`DELETE` falha com `42501 insufficient_privilege` (coberto pelo e2e
-`apps/api/test/security-event.e2e.ts`).
+Triggers `BEFORE UPDATE/DELETE` abortam qualquer mutação nas duas tabelas
+(migration `20261218090000_audit_append_only`; coberto pelo e2e
+`apps/api/test/security-event.e2e-spec.ts`). Escrita (INSERT) segue livre.
 
-## 1. Leitura — SEMPRE na parent
+## 1. Leitura
 
-A trilha é append-only: nunca UPDATE/DELETE. Consultas usam a tabela
-principal; export e manutenção de retenção são operações administrativas.
+A trilha é append-only: nunca UPDATE/DELETE. Consultas usam as tabelas
+principais (Prisma na API, ou `sqlite3` na VPS).
 
 ```sql
--- Janela por mês (usa pruning):
-SELECT id, "actorId", action, entity, "entityId", "createdAt"
-  FROM audit.audit_events
- WHERE "createdAt" >= '2026-10-01' AND "createdAt" < '2026-11-01'
- ORDER BY "createdAt", id LIMIT 100;
+-- Janela por data:
+SELECT id, actorId, action, entity, entityId, createdAt
+  FROM audit_audit_events
+ WHERE createdAt >= '2026-10-01' AND createdAt < '2026-11-01'
+ ORDER BY createdAt, id LIMIT 100;
 
--- Segurança por tipo+janela (índice idx_security_type_created):
-SELECT type, "actorId", entity, "entityId", "createdAt"
-  FROM audit.security_events
+-- Segurança por tipo + janela:
+SELECT type, actorId, entity, entityId, createdAt
+  FROM audit_security_events
  WHERE type = 'LOGIN_FAILED'
-   AND "createdAt" >= now() - interval '7 days'
- ORDER BY "createdAt" DESC LIMIT 100;
+   AND createdAt >= datetime('now', '-7 days')
+ ORDER BY createdAt DESC LIMIT 100;
 
--- Correlação ponta-a-ponta (índice idx_audit_correlation):
-SELECT action, entity, "createdAt"
-  FROM audit.audit_events
- WHERE metadata ->> 'correlationId' = '<correlationId>';
-
--- Partições existentes (auditoria de cobertura):
-SELECT tablename FROM pg_tables
- WHERE schemaname = 'audit' AND tablename LIKE 'audit\_events\_%'
- ORDER BY 1;
+-- Correlação ponta-a-ponta (metadata é JSON):
+SELECT action, entity, createdAt
+  FROM audit_audit_events
+ WHERE json_extract(metadata, '$.correlationId') = '<correlationId>';
 ```
 
-Conexão (`psql`): `psql "$DATABASE_URL_AUDIT"` (role `app_audit_append`, schema
-`audit` via `?schema=audit` + `search_path`). Se a URL não fixar o schema,
-qualifique com `audit.` (como nos exemplos) ou ajuste o search_path da role:
+Conexão: `sqlite3 prisma/sqlite/aurumbit.db` (ou `DATABASE_URL_SQLITE`).
+A leitura pela API passa pelo `AuditReadService` (Prisma).
 
-```sql
-ALTER ROLE app_audit_append IN DATABASE aurumbit SET search_path = audit;
-```
+## 2. Retenção 5 anos (procedimento administrativo)
 
-## 2. Criar a partição do mês seguinte
+`audit_*` **NUNCA entram nos jobs de retenção/purge** (`retention.service.ts`
+não os referencia). A evidência é preservada por export WORM; qualquer purge
+após o prazo legal é uma janela administrativa explícita:
 
-Automático via `deploy/scripts/audit-partition.sh` (idempotente —
-`CREATE TABLE IF NOT EXISTS ... PARTITION OF ...`), cron mensal:
-
-```
-0 3 1 * *  /opt/aurum/deploy/scripts/audit-partition.sh >> /var/log/aurum/audit-partition.log 2>&1
-```
-
-Manual (mesmo efeito do script):
-
-```sql
-CREATE TABLE IF NOT EXISTS audit.audit_events_2027_02 PARTITION OF audit.audit_events
-    FOR VALUES FROM ('2027-02-01') TO ('2027-03-01');
-CREATE TABLE IF NOT EXISTS audit.security_events_2027_02 PARTITION OF audit.security_events
-    FOR VALUES FROM ('2027-02-01') TO ('2027-03-01');
-```
-
-A partição `*_default` absorve qualquer escrita fora das janelas mensais
-(fail-safe — nunca rejeita escrita por falta de partição). Se a default
-acumular linhas, crie o mês correspondente e mova-as (a default esvazia
-sozinha após o `FOR VALUES` passar a cobrir o intervalo — linhas novas já
-caem na partição certa).
-
-## 3. Retenção 5 anos — DETACH (nunca DELETE)
-
-`audit_events`/`security_events` **NUNCA entram nos jobs de retenção/purge**
-(`retention.service.ts` não os referencia — lifecycle exclusivo por partição):
-
-1. Após 5 anos, `DETACH` a partição fria (operação O(1), sem reescrita):
-   ```sql
-   ALTER TABLE audit.audit_events DETACH PARTITION audit.audit_events_2026_09;
-   ```
-2. **Export WORM antes de qualquer DROP** (evidência fiscal/legal):
+1. Export WORM da trilha (evidência fiscal/legal) antes de qualquer remoção:
    ```bash
-   pg_dump -t 'audit.audit_events_2026_09' audit > /worm/audit/audit_events_2026_09.sql
-   sha256sum /worm/audit/audit_events_2026_09.sql > /worm/audit/audit_events_2026_09.sha256
+   sqlite3 prisma/sqlite/aurumbit.db ".backup '/worm/audit/aurumbit-$(date -u +%F).db'"
+   sha256sum /worm/audit/aurumbit-*.db > /worm/audit/aurumbit-$(date -u +%F).sha256
    ```
-3. Só então, se a política vigente permitir: `DROP TABLE audit.audit_events_2026_09;`
-4. Mesmo procedimento para `audit.security_events_*`.
+2. Só com a política vigente permitindo, remova na janela controlada:
+   desative os triggers (`DROP TRIGGER ...`), apague o intervalo, recrie os
+   triggers (mesmo DDL da migration) e rode o e2e append-only.
+3. Registre ator, motivo e hash do export no próprio `audit_audit_events`
+   (INSERT) antes da janela.
 
-Proibido: `DELETE FROM audit.*`, `TRUNCATE`, `UPDATE` em trilha (quebra a
-garantia append-only e invalida a cadeia de custódia).
+Proibido fora do procedimento: `DELETE FROM audit_*`, `UPDATE` em trilha
+(quebra a garantia append-only e invalida a cadeia de custódia).
 
-## 4. Incidentes comuns
+## 3. Incidentes comuns
 
 | Sintoma | Causa provável | Ação |
 |---|---|---|
-| Escrita falha `no partition of relation` | sem partição do mês e sem default | rodar `audit-partition.sh`; verificar `*_default` existe |
-| `42501` em leitura da app | papel sem `SELECT` ou search_path sem `audit` | revisar GRANTs + `ALTER ROLE ... SET search_path` (§1) |
-| `42501` em escrita do teste negativo | **esperado** (papel append-only) | sem ação — é a garantia funcionando |
-| Default crescendo | mês sem partição criada (cron falhou) | criar o mês (§2) + checar log do cron |
-| `migrate deploy` do audit falha em PK | tabela legada não-particionada (pré-E6) | só em banco vazio: baseline E6 recria particionado; banco com dados exige migração assistida (fora deste runbook) |
+| `append-only (UPDATE/DELETE bloqueado)` | trigger ativo | **esperado** — a garantia funcionando; nunca desative fora do §2 |
+| Escrita de security event sumiu | sink indisponível/erro engolido (best-effort) | checar `DATABASE_URL_SQLITE` e logs da API |
+| `metadata` sem campo esperado | allowlist de metadata descarta PII por desenho | usar só as chaves permitidas (`reason`, `keyMasked`, `device_hash`, `familyId`, `correlationId`) |
+| `SQLITE_BUSY` | escritor concorrente segurando transação | investigar transação longa (regra: nunca segurar txn durante I/O externo) |
