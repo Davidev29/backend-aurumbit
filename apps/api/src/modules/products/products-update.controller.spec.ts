@@ -1,88 +1,67 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
+import { createTestDb, type TestDb } from '../../common/testing/sqlite-test-db';
 import { JwtService } from '../../common/auth/jwt.service';
 import { InMemorySessionLookup, SESSION_LOOKUP } from '../../common/auth/session-lookup.port';
 import { GuardsModule } from '../../common/guards/guards.module';
+import { PrismaService } from '../../common/prisma/prisma.service';
 import { PlansService } from './plans.service';
-import { PRODUCTS_POOL } from './products-pool.provider';
 import { ProductsController } from './products.controller';
 import { ProductsService } from './products.service';
+
+jest.setTimeout(30_000);
 
 /**
  * Contrato HTTP de `PATCH|PUT /v1/products/:code` (guard + pipe + rota + service).
  *
- * Segue o padrão de `licensing/license-query.controller.spec.ts`: app Nest de
- * teste com o MESMO `ValidationPipe` global de `main.ts` e o pool `pg` mockado.
- * O que este arquivo prova que o spec do service não prova: que a rota existe
- * com o verbo certo, que o `AdminStubGuard` está ligado nas duas, e que o
- * `code` no corpo volta como 400 COM O MOTIVO (não o genérico do forbid).
+ * App Nest de teste com o MESMO `ValidationPipe` global de `main.ts` e o banco
+ * SQLite real (migration baseline num arquivo temporário). O que este arquivo
+ * prova que o spec do service não prova: que a rota existe com o verbo certo,
+ * que o `AdminStubGuard` está ligado nas duas, e que o `code` no corpo volta
+ * como 400 COM O MOTIVO (não o genérico do forbid).
  */
 describe('ProductsController PATCH/PUT (contrato HTTP)', () => {
   let app: INestApplication;
-  let query: jest.Mock;
+  let db: TestDb;
   let jwt: JwtService;
   let sessions: InMemorySessionLookup;
   let adminToken: string;
   let noRoleToken: string;
   const HOUR = 3_600_000;
 
-  /** Coluna física → chave do shape (espelha `PRODUCT_COLS` do service). */
-  const COLUMNS: Record<string, string> = {
-    name: 'name',
-    slug: 'slug',
-    description: 'description',
-    machines_allowed: 'machinesAllowed',
-    platforms: 'platforms',
-    delivery_mode: 'deliveryMode',
-  };
+  const product = () => db.prisma.productsProduct.findUniqueOrThrow({ where: { code: 'AURUM_X' } });
 
-  function emptyRow(): Record<string, unknown> {
-    return {
-      id: 'p1',
-      code: 'AURUM_X',
-      name: 'Aurum X',
-      slug: 'aurum-x',
-      description: null,
-      status: 'ACTIVE',
-      machinesAllowed: 3,
-      platforms: ['windows'],
-      deliveryMode: 'OFFLINE',
-      createdAt: new Date('2026-10-17T00:00:00.000Z'),
-      updatedAt: new Date('2026-10-17T00:00:00.000Z'),
-    };
-  }
+  beforeAll(async () => {
+    db = await createTestDb();
+  });
 
-  /**
-   * Pool com UPDATE em memória: aplica o SET do statement na linha, para a
-   * resposta refletir o que o BANCO gravaria. Um mock que devolvesse sempre a
-   * linha inicial faria o teste passar sem provar nada (a lição do A-MOCK-001
-   * vale para spec: mock que mente esconde o bug).
-   */
-  function poolWith(row: Record<string, unknown>) {
-    return jest.fn((sql: string, params: unknown[] = []) => {
-      if (sql.startsWith('UPDATE products')) {
-        const setPart = sql
-          .slice('UPDATE products SET '.length)
-          .split(', "updatedAt" = now()')[0]
-          .split(', ');
-        setPart.forEach((assign: string, i: number) => {
-          const key = COLUMNS[assign.split(' = ')[0]];
-          if (key) row[key] = params[i + 1];
-        });
-        return Promise.resolve({ rows: [{ ...row }] });
-      }
-      return Promise.resolve({ rows: [] });
-    });
-  }
+  afterAll(async () => {
+    await db.cleanup();
+  });
 
   beforeEach(async () => {
-    query = poolWith(emptyRow());
+    await db.prisma.productsProductImage.deleteMany();
+    await db.prisma.productsProductVersion.deleteMany();
+    await db.prisma.productsProduct.deleteMany();
+    await db.prisma.productsProduct.create({
+      data: {
+        code: 'AURUM_X',
+        name: 'Aurum X',
+        slug: 'aurum-x',
+        platforms: ['windows'],
+        machinesAllowed: 3,
+      },
+    });
+    await db.prisma.productsProduct.create({
+      data: { code: 'AURUM_PRO', name: 'Aurum Pro', slug: 'aurum-pro' },
+    });
+
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [GuardsModule],
       controllers: [ProductsController],
       providers: [
-        { provide: PRODUCTS_POOL, useValue: { query } },
+        { provide: PrismaService, useValue: db.prisma },
         ProductsService,
         PlansService,
       ],
@@ -125,7 +104,7 @@ describe('ProductsController PATCH/PUT (contrato HTTP)', () => {
       .put('/v1/products/AURUM_X')
       .send({ name: 'X', slug: 'x', description: null, machinesAllowed: 1, platforms: ['web'], deliveryMode: 'OFFLINE' })
       .expect(401);
-    expect(query).not.toHaveBeenCalled();
+    expect((await product()).name).toBe('Aurum X');
   });
 
   it('token sem role STAFF_ADMIN → 403 nas duas escritas', async () => {
@@ -135,10 +114,10 @@ describe('ProductsController PATCH/PUT (contrato HTTP)', () => {
       .set('Authorization', `Bearer ${noRoleToken}`)
       .send({ name: 'X', slug: 'x', description: null, machinesAllowed: 1, platforms: ['web'], deliveryMode: 'OFFLINE' })
       .expect(403);
-    expect(query).not.toHaveBeenCalled();
+    expect((await product()).name).toBe('Aurum X');
   });
 
-  it('PATCH parcial → 200 com o detalhe completo e o SQL só com o enviado', async () => {
+  it('PATCH parcial → 200 com o detalhe completo e só o enviado gravado', async () => {
     const res = await request(app.getHttpServer())
       .patch('/v1/products/AURUM_X')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -148,14 +127,14 @@ describe('ProductsController PATCH/PUT (contrato HTTP)', () => {
     expect(res.body).toMatchObject({
       code: 'AURUM_X',
       name: 'Aurum X Plus',
+      slug: 'aurum-x',
       machinesAllowed: 3,
       versions: [],
       images: [],
     });
-    const sql = String(query.mock.calls[0][0]);
-    expect(sql).toContain('name = $2');
-    expect(sql).not.toContain('slug =');
-    expect(query.mock.calls[0][1]).toEqual(['AURUM_X', 'Aurum X Plus']);
+    const row = await product();
+    expect(row.name).toBe('Aurum X Plus');
+    expect(row.slug).toBe('aurum-x'); // ausente = preservado
   });
 
   it('PUT com todos os campos → 200; com um a menos → 400 listando o que falta', async () => {
@@ -172,27 +151,27 @@ describe('ProductsController PATCH/PUT (contrato HTTP)', () => {
       })
       .expect(200);
     expect(ok.body.machinesAllowed).toBe(7);
-    expect(query.mock.calls[0][1]).toEqual([
-      'AURUM_X',
-      'Aurum X',
-      'aurum-x-novo',
-      null,
-      7,
-      ['windows', 'web'],
-      'HYBRID',
-    ]);
+    const row = await product();
+    expect(row).toMatchObject({
+      name: 'Aurum X',
+      slug: 'aurum-x-novo',
+      machinesAllowed: 7,
+      platforms: ['windows', 'web'],
+      deliveryMode: 'HYBRID',
+    });
 
-    query.mockClear();
+    const before = await product();
     const bad = await request(app.getHttpServer())
       .put('/v1/products/AURUM_X')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ name: 'Aurum X', slug: 'aurum-x', machinesAllowed: 7, platforms: ['web'], deliveryMode: 'OFFLINE' })
       .expect(400);
     expect(String(bad.body.message)).toContain('Faltam: description');
-    expect(query).not.toHaveBeenCalled();
+    expect(await product()).toMatchObject({ name: before.name, machinesAllowed: before.machinesAllowed });
   });
 
   it('code/status/preço no corpo → 400 com o motivo, sem tocar o banco', async () => {
+    const before = await product();
     const res = await request(app.getHttpServer())
       .patch('/v1/products/AURUM_X')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -200,7 +179,6 @@ describe('ProductsController PATCH/PUT (contrato HTTP)', () => {
       .expect(400);
     expect(String(res.body.message)).toContain('código do produto é imutável');
     expect(String(res.body.message)).toContain('crie um produto novo');
-    expect(query).not.toHaveBeenCalled();
 
     await request(app.getHttpServer())
       .patch('/v1/products/AURUM_X')
@@ -220,7 +198,7 @@ describe('ProductsController PATCH/PUT (contrato HTTP)', () => {
         priceCents: 1,
       })
       .expect(400);
-    expect(query).not.toHaveBeenCalled();
+    expect(await product()).toMatchObject({ code: before.code, name: before.name, status: before.status });
   });
 
   it('campo fora do catálogo → 400; valor inválido → 400; produto inexistente → 404', async () => {
@@ -239,10 +217,7 @@ describe('ProductsController PATCH/PUT (contrato HTTP)', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ machinesAllowed: 0 })
       .expect(400);
-    expect(query).not.toHaveBeenCalled();
 
-    query.mockReset();
-    query.mockResolvedValue({ rows: [] });
     await request(app.getHttpServer())
       .patch('/v1/products/NAO_EXISTE')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -251,8 +226,6 @@ describe('ProductsController PATCH/PUT (contrato HTTP)', () => {
   });
 
   it('409 quando o slug colide (não 500)', async () => {
-    query.mockReset();
-    query.mockRejectedValue(Object.assign(new Error('duplicate key'), { code: '23505' }));
     const res = await request(app.getHttpServer())
       .patch('/v1/products/AURUM_X')
       .set('Authorization', `Bearer ${adminToken}`)

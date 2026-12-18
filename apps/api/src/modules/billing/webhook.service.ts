@@ -18,8 +18,9 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import { BILLING_POOL } from './billing-pool.provider';
+import { PrismaService } from '../../common/prisma/prisma.service';
 import { normalizeAsaasStatus } from './reconcile.transitions';
 import { WEBHOOK_QUEUE, WebhookQueuePort, webhookJobOptions } from './webhook.queue';
 import {
@@ -36,11 +37,8 @@ import {
   validateWebhookToken,
 } from './webhook.transitions';
 
-export interface WebhookSqlRunner {
-  query(
-    sql: string,
-    params?: unknown[],
-  ): Promise<{ rowCount: number | null; rows: Array<Record<string, unknown>> }>;
+function isUniqueViolation(e: unknown): boolean {
+  return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
 }
 
 /** Métricas `billing.webhook.*` (compatível estrutural c/ billing-metrics do core). */
@@ -115,11 +113,6 @@ export type ApplyResult =
   | { status: 'REJECTED'; reason: string; eventId: string }
   | { status: 'APPLIED' | 'DUPLICATE'; duplicate: true; eventId: string };
 
-const RECEIPT_INSERT =
-  `INSERT INTO webhook_receipts (id, provider, "externalId", status, payload, "createdAt")` +
-  ` VALUES ($1, $2, $3, 'RECEIVED', $4::jsonb, now())` +
-  ` ON CONFLICT (provider, "externalId") DO NOTHING RETURNING id, status`;
-
 @Injectable()
 export class BillingWebhookService {
   private readonly logger = new Logger(BillingWebhookService.name);
@@ -127,7 +120,7 @@ export class BillingWebhookService {
   private applyPort: PaymentApplyPort | null = null;
 
   constructor(
-    @Inject(BILLING_POOL) private readonly db: WebhookSqlRunner,
+    private readonly prisma: PrismaService,
     @Optional() @Inject(WEBHOOK_QUEUE) private readonly queue?: WebhookQueuePort,
   ) {}
 
@@ -182,13 +175,21 @@ export class BillingWebhookService {
     } catch {
       payloadJson = JSON.stringify({ raw: input.rawBody.slice(0, 20_000) });
     }
-    const ins = await this.db.query(RECEIPT_INSERT, [
-      randomUUID(),
-      WEBHOOK_PROVIDER,
-      externalId,
-      payloadJson,
-    ]);
-    if ((ins.rowCount ?? 0) === 0) {
+    try {
+      await this.prisma.billingWebhookReceipt.create({
+        data: {
+          id: randomUUID(),
+          provider: WEBHOOK_PROVIDER,
+          externalId,
+          status: 'RECEIVED',
+          // Mesmo payload persistido antes (`{ raw, body }` como jsonb).
+          payload: JSON.parse(payloadJson) as Prisma.InputJsonValue,
+        },
+        select: { id: true, status: true },
+      });
+    } catch (e) {
+      // UNIQUE(provider, externalId) = entrega repetida → 200 duplicate.
+      if (!isUniqueViolation(e)) throw e;
       this.metrics.inc('billing.webhook.duplicate');
       return { duplicate: true, eventId, externalId };
     }
@@ -223,11 +224,11 @@ export class BillingWebhookService {
    */
   async transitionReceipt(externalId: string, from: string, to: string): Promise<boolean> {
     assertWebhookTransition(from, to);
-    const r = await this.db.query(
-      `UPDATE webhook_receipts SET status = $1 WHERE provider = $2 AND "externalId" = $3 AND status = $4`,
-      [to, WEBHOOK_PROVIDER, externalId, from],
-    );
-    return (r.rowCount ?? 0) > 0;
+    const r = await this.prisma.billingWebhookReceipt.updateMany({
+      where: { provider: WEBHOOK_PROVIDER, externalId, status: from },
+      data: { status: to },
+    });
+    return r.count > 0;
   }
 
   /**
@@ -236,14 +237,14 @@ export class BillingWebhookService {
    * sem sobrescrever; replay de terminal → idempotente.
    */
   async applyReceipt(externalId: string): Promise<ApplyResult> {
-    const { rows } = await this.db.query(
-      `SELECT status, payload FROM webhook_receipts WHERE provider = $1 AND "externalId" = $2`,
-      [WEBHOOK_PROVIDER, externalId],
-    );
-    if (rows.length === 0)
+    const receipt = await this.prisma.billingWebhookReceipt.findUnique({
+      where: { provider_externalId: { provider: WEBHOOK_PROVIDER, externalId } },
+      select: { status: true, payload: true },
+    });
+    if (!receipt)
       throw new NotFoundException(`webhook receipt ${externalId} não encontrado`);
-    const current = String(rows[0].status);
-    const payload = rows[0].payload as { body?: unknown } | null;
+    const current = String(receipt.status);
+    const payload = receipt.payload as { body?: unknown } | null;
     const eventId = buildWebhookEventId(externalId);
 
     if (isWebhookTerminal(current))
@@ -262,11 +263,11 @@ export class BillingWebhookService {
     const toValidated = await this.transitionReceipt(externalId, current, 'VALIDATED');
     if (!toValidated) {
       // Race: outro consumidor avançou — releitura idempotente.
-      const { rows: again } = await this.db.query(
-        `SELECT status FROM webhook_receipts WHERE provider = $1 AND "externalId" = $2`,
-        [WEBHOOK_PROVIDER, externalId],
-      );
-      const st = String(again[0]?.status ?? current);
+      const again = await this.prisma.billingWebhookReceipt.findUnique({
+        where: { provider_externalId: { provider: WEBHOOK_PROVIDER, externalId } },
+        select: { status: true },
+      });
+      const st = String(again?.status ?? current);
       if (isWebhookTerminal(st))
         return { status: st as 'APPLIED' | 'DUPLICATE', duplicate: true, eventId };
       return { status: 'VALIDATED', pending: 'race-validated-por-outro-consumidor', eventId };
@@ -342,12 +343,14 @@ export class BillingWebhookService {
    */
   async applyRecon(input: ReconApplyInput): Promise<ReconApplyResult> {
     const eventId = `recon:${input.paymentExternalId}:${new Date().toISOString().slice(0, 10)}`;
-    const { rows } = await this.db.query(
-      `SELECT id, status, "amountCents" FROM payments WHERE provider = $1 AND "externalId" = $2`,
-      [WEBHOOK_PROVIDER, input.paymentExternalId],
-    );
-    if (rows.length === 0) return { reconciled: false, reason: 'payment-ausente', eventId };
-    const status = String(rows[0].status);
+    const row = await this.prisma.billingPayment.findUnique({
+      where: {
+        provider_externalId: { provider: WEBHOOK_PROVIDER, externalId: input.paymentExternalId },
+      },
+      select: { id: true, status: true, amountCents: true },
+    });
+    if (!row) return { reconciled: false, reason: 'payment-ausente', eventId };
+    const status = String(row.status);
     if (status === 'CONFIRMED' || status === 'REFUNDED') {
       return { reconciled: false, reason: 'já-terminal', eventId };
     }
@@ -359,13 +362,13 @@ export class BillingWebhookService {
     if (target === status) return { reconciled: false, reason: 'já-igual', eventId };
     if (
       input.remoteAmountCents != null &&
-      Number(rows[0].amountCents) !== input.remoteAmountCents
+      Number(row.amountCents) !== input.remoteAmountCents
     ) {
       this.logger.warn(
         JSON.stringify({
           event: 'billing.recon.diverged',
           externalId: input.paymentExternalId,
-          divergences: [`valor:${rows[0].amountCents}-vs-${input.remoteAmountCents}`],
+          divergences: [`valor:${row.amountCents}-vs-${input.remoteAmountCents}`],
           at: new Date().toISOString(),
         }),
       );
@@ -405,10 +408,10 @@ export class BillingWebhookService {
   ): Promise<ApplyResult> {
     try {
       if (from === 'RECEIVED' || from === 'VALIDATED') {
-        await this.db.query(
-          `UPDATE webhook_receipts SET status = 'REJECTED' WHERE provider = $1 AND "externalId" = $2 AND status = $3`,
-          [WEBHOOK_PROVIDER, externalId, from],
-        );
+        await this.prisma.billingWebhookReceipt.updateMany({
+          where: { provider: WEBHOOK_PROVIDER, externalId, status: from },
+          data: { status: 'REJECTED' },
+        });
       }
     } catch {
       // melhor esforço: o alerta abaixo é o que importa

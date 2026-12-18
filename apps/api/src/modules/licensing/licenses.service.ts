@@ -1,14 +1,13 @@
 import {
   BadRequestException,
   ConflictException,
-  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { randomUUID, createHash } from 'node:crypto';
-import { Pool, PoolClient } from 'pg';
-import { LICENSING_POOL } from './licensing-pool.provider';
-import { emitSecurityEvent, getSecurityEventPool } from '../audit/security-events';
+import { PrismaService } from '../../common/prisma/prisma.service';
+import { emitSecurityEvent, getSecurityEventSink } from '../audit/security-events';
 import {
   GRACE_MS,
   LicenseKind,
@@ -26,7 +25,11 @@ import {
 import { IssueLicenseDto, IssueTrialDto } from './licenses.dto';
 
 function isUniqueViolation(e: unknown): boolean {
-  return typeof e === 'object' && e !== null && (e as { code?: string }).code === '23505';
+  return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
+}
+
+function isNotFound(e: unknown): boolean {
+  return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2025';
 }
 
 export type LicenseRow = {
@@ -46,8 +49,8 @@ export type LicenseRow = {
   key_last4: string;
   key_enc: string | null;
   tokenVersion: number;
-  /** Limite de máquinas por licença (Fase 3 §4). Vem do schema há tempo
-   *  mas faltava em `SELECT_COLS` — a UI recebia `undefined`. */
+  /** Limite de máquinas por licença (Fase 3 §4). A leitura Prisma traz todos
+   *  os escalares do model — o campo nunca pode faltar na resposta. */
   maxDevices: number;
   issuedAt: Date;
   startsAt: Date | null;
@@ -103,10 +106,6 @@ export type LicenseHistoryEntry = {
   /** true na última entrada (a linha do tempo mais recente). */
   current: boolean;
 };
-
-const SELECT_COLS = `id, "ownerType", "ownerId", "ownerLabel", "productId", "planId", "contractItemId",
-  kind, status, key_hash, key_prefix, key_last4, key_enc, "tokenVersion", "maxDevices",
-  "issuedAt", "startsAt", "expiresAt", "graceUntil", features, "createdAt", "updatedAt"`;
 
 /** Snapshot {code, channel} canônico (dedup por code, channel fora do trio → BOTH). */
 export type FeatureSnapshot = Array<{ code: string; channel: 'WEB' | 'DESKTOP' | 'BOTH' }>;
@@ -179,7 +178,7 @@ export type LicenseEffectiveStatus = (typeof LICENSE_EFFECTIVE_STATUSES)[number]
  * filtro). O predicado espelha as mesmas comparações de `effectiveStatus`
  * (`now <= expiresAt` → active; `now <= graceUntil` → grace) e é
  * SUPERCONJUNTO do filtro em JS em no máximo a diferença de precisão
- * (µs no PG vs ms no Date): por isso o chamador ainda reaplica
+ * (µs no SQL vs ms no Date): por isso o chamador ainda reaplica
  * `effectiveStatus(...) === status` como portão final — o SQL nunca pode
  * devolver uma linha cujo `status` derivado seja diferente do pedido.
  *
@@ -213,12 +212,50 @@ export function statusSqlPredicate(status: string, nowPlaceholder: string): stri
   }
 }
 
-// Fase 3 — Licensing core. Pool PG próprio (DATABASE_URL_LICENSING);
+/**
+ * Equivalente Prisma/SQLite de `statusSqlPredicate`: mesmo recorte do status
+ * EFETIVO, agora como `where` (o SQLite não tem `now()`/placeholder).
+ * O chamador continua reaplicando `effectiveStatus(...) === status` como
+ * portão final em JS.
+ */
+function statusWhereInput(
+  status: string,
+  now: Date,
+): Prisma.LicensingLicenseWhereInput {
+  switch (status) {
+    case 'pending_payment':
+    case 'suspended':
+    case 'revoked':
+      return { status };
+    case 'active':
+      // Vigente = cru 'active' E ainda não venceu (boundary inclusiva).
+      // Vitalícia (expiresAt null) entra aqui.
+      return { status: 'active', OR: [{ expiresAt: null }, { expiresAt: { gte: now } }] };
+    case 'grace':
+      return {
+        status: 'active',
+        expiresAt: { lt: now },
+        graceUntil: { not: null, gte: now },
+      };
+    case 'expired':
+      return {
+        status: 'active',
+        expiresAt: { lt: now },
+        OR: [{ graceUntil: null }, { graceUntil: { lt: now } }],
+      };
+    default:
+      throw new BadRequestException(
+        `status inválido: use ${LICENSE_EFFECTIVE_STATUSES.join('|')}.`,
+      );
+  }
+}
+
+// Fase 3 — Licensing core. Persistência: PrismaService/SQLite (schema único);
 // sem acesso a outros domínios. Toda mutação insere o OutboxEvent na
 // mesma transação (relay publica; consumidores idempotentes por eventId).
 @Injectable()
 export class LicensesService {
-  constructor(@Inject(LICENSING_POOL) private readonly pool: Pool) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   toMasked(row: LicenseRow, now = new Date()): MaskedLicense {
     const { key_hash: _h, key_enc: _e, ...rest } = row;
@@ -231,36 +268,24 @@ export class LicensesService {
     filters: { productId?: string; status?: string },
     now = new Date(),
   ): Promise<MaskedLicense[]> {
-    const conds: string[] = [];
-    const params: unknown[] = [];
+    const where: Prisma.LicensingLicenseWhereInput = {};
     // Sem dump sem filtro: exige ao menos um filtro (titular e/ou produto).
-    if (ownerType) {
-      params.push(ownerType);
-      conds.push(`"ownerType" = $${params.length}`);
-    }
-    if (ownerId) {
-      params.push(ownerId);
-      conds.push(`"ownerId" = $${params.length}`);
-    }
-    if (filters.productId) {
-      params.push(filters.productId);
-      conds.push(`"productId" = $${params.length}`);
-    }
-    if (conds.length === 0) {
+    if (ownerType) where.ownerType = ownerType;
+    if (ownerId) where.ownerId = ownerId;
+    if (filters.productId) where.productId = filters.productId;
+    if (!where.ownerType && !where.ownerId && !where.productId) {
       throw new BadRequestException('listagem exige ao menos um filtro (ownerType/ownerId/productId)');
     }
     // Filtro de status vai AO SQL (não em memória depois do LIMIT): filtrar
-    // pós-LIMIT devolve página mentirosa. O WHERE fica como pré-filtro e o
-    // `effectiveStatus` abaixo segue como portão final (ver statusSqlPredicate).
-    if (filters.status) {
-      params.push(now.toISOString());
-      conds.push(statusSqlPredicate(filters.status, `$${params.length}`));
-    }
-    const { rows } = await this.pool.query(
-      `SELECT ${SELECT_COLS} FROM licenses WHERE ${conds.join(' AND ')} ORDER BY "createdAt" DESC LIMIT 200`,
-      params,
-    );
-    let out = (rows as LicenseRow[]).map((r) => this.toMasked(r, now));
+    // pós-LIMIT devolve página mentirosa. O `where` fica como pré-filtro e o
+    // `effectiveStatus` abaixo segue como portão final (ver statusWhereInput).
+    if (filters.status) where.AND = [statusWhereInput(filters.status, now)];
+    const rows = await this.prisma.licensingLicense.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+    let out = rows.map((r) => this.toMasked(r, now));
     if (filters.status) out = out.filter((l) => l.status === filters.status);
     return out;
   }
@@ -280,33 +305,25 @@ export class LicensesService {
   ): Promise<{ items: MaskedLicense[]; total: number; limit: number; offset: number; hasMore: boolean }> {
     const limit = opts.limit ?? 50;
     const offset = opts.offset ?? 0;
-    const where: string[] = [`"productId" = $1`];
-    const params: unknown[] = [productId];
-    if (opts.status) {
-      params.push(now.toISOString());
-      where.push(statusSqlPredicate(opts.status, `$${params.length}`));
-    }
-    const whereSql = where.join(' AND ');
-    const count = await this.pool.query(
-      `SELECT count(*)::int AS n FROM licenses WHERE ${whereSql}`,
-      params,
-    );
-    const total = Number((count.rows[0] as { n: number } | undefined)?.n ?? 0);
-    const page = await this.pool.query(
-      `SELECT ${SELECT_COLS} FROM licenses WHERE ${whereSql}
-       ORDER BY "createdAt" DESC, id DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-      [...params, limit, offset],
-    );
-    let items = (page.rows as LicenseRow[]).map((r) => this.toMasked(r, now));
+    const where: Prisma.LicensingLicenseWhereInput = { productId };
+    if (opts.status) where.AND = [statusWhereInput(opts.status, now)];
+    const total = await this.prisma.licensingLicense.count({ where });
+    const rows = await this.prisma.licensingLicense.findMany({
+      where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit,
+      skip: offset,
+    });
+    let items = rows.map((r) => this.toMasked(r, now));
     // Portão final em JS: nenhum item sai com `status` diferente do pedido.
     if (opts.status) items = items.filter((l) => l.status === opts.status);
     return { items, total, limit, offset, hasMore: offset + items.length < total };
   }
 
   async getLicense(id: string, now = new Date()): Promise<MaskedLicense> {
-    const { rows } = await this.pool.query(`SELECT ${SELECT_COLS} FROM licenses WHERE id = $1`, [id]);
-    if (rows.length === 0) throw new NotFoundException(`license ${id} não encontrada`);
-    return this.toMasked(rows[0] as LicenseRow, now);
+    const row = await this.prisma.licensingLicense.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException(`license ${id} não encontrada`);
+    return this.toMasked(row, now);
   }
 
   /**
@@ -314,15 +331,13 @@ export class LicensesService {
    * mascarada ou null — o chamador mapeia null para 404 genérico (anti-enumeração).
    */
   async findByKeyHash(keyHash: string, now = new Date()): Promise<MaskedLicense | null> {
-    const { rows } = await this.pool.query(`SELECT ${SELECT_COLS} FROM licenses WHERE key_hash = $1`, [
-      keyHash,
-    ]);
-    if (rows.length === 0) return null;
-    return this.toMasked(rows[0] as LicenseRow, now);
+    const row = await this.prisma.licensingLicense.findUnique({ where: { key_hash: keyHash } });
+    if (!row) return null;
+    return this.toMasked(row, now);
   }
 
   /**
-   * Histórico da licença a partir do outbox PG (append-only): emissão,
+   * Histórico da licença a partir do outbox (append-only): emissão,
    * renovações, prorrogações, retomadas, suspensões e revogações com
    * motivo/sucessora. Antigas nunca são apagadas — a renovação-com-troca
    * preserva a anterior aqui. Espelha `LicenseHistoryEntry` do BFF admin.
@@ -371,17 +386,16 @@ export class LicensesService {
       rawStatus: row.status,
     };
 
-    // `LICENSE_HISTORY_TYPES` é constante de código (literais seguros, sem
-    // entrada do usuário) — interpolar evita a lista duplicada que já
-    // drifted uma vez (LicenseExtended/LicenseResumed faltando).
-    const typeList = LICENSE_HISTORY_TYPES.map((t) => `'${t}'`).join(',');
-    const { rows } = await this.pool.query(
-      `SELECT type, payload, "occurredAt" FROM outbox_events
-       WHERE "aggregateId" = $1 AND type IN (${typeList})
-       ORDER BY "occurredAt" ASC`,
-      [id],
-    );
-    const events = rows as Array<{ type: string; payload: unknown; occurredAt: Date }>;
+    const events = await this.prisma.licensingOutboxEvent.findMany({
+      where: {
+        aggregateId: id,
+        // `LICENSE_HISTORY_TYPES` é constante de código (sem entrada do
+        // usuário) — os tipos vão como lista, sem SQL montado à mão.
+        type: { in: [...LICENSE_HISTORY_TYPES] },
+      },
+      orderBy: { occurredAt: 'asc' },
+      select: { type: true, payload: true, occurredAt: true },
+    });
 
     // Sem evento algum (outbox podado/inexistente): sintetiza a partir da
     // linha para a UI nunca receber lista vazia de uma licença real.
@@ -462,61 +476,60 @@ export class LicensesService {
     const { expiresAt, graceUntil } = calcExpiry(startsAt, kind);
     const features = normalizeFeatureSnapshot(dto.features);
 
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const key = generateLicenseKey();
-        const keyHash = sha256Hex(key);
-        try {
-          const { rows } = await client.query(
-            `INSERT INTO licenses (id, "ownerType", "ownerId", "ownerLabel", "productId", "planId", "contractItemId",
-              kind, status, key_hash, key_prefix, key_last4, key_enc, "tokenVersion",
-              "issuedAt", "startsAt", "expiresAt", "graceUntil", features, "createdAt", "updatedAt")
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active',$9,$10,$11,$12,1,now(),$13,$14,$15,$16,now(),now())
-             RETURNING ${SELECT_COLS}`,
-            [
-              randomUUID(), dto.ownerType, dto.ownerId, dto.ownerLabel ?? null, dto.productId, dto.planId ?? null,
-              dto.contractItemId ?? null, kind, keyHash, key.slice(6, 10), key.slice(-4),
-              encryptLicenseKey(key), startsAt, expiresAt, graceUntil,
-              features.length > 0 ? JSON.stringify(features) : null,
-            ],
-          );
-          const row = rows[0] as LicenseRow;
-          await this.insertOutbox(client, row.id, 'LicenseIssued', {
-            licenseId: row.id,
-            ownerType: row.ownerType,
-            ownerId: row.ownerId,
-            ownerLabel: row.ownerLabel,
-            productId: row.productId,
-            planId: row.planId,
-            contractItemId: row.contractItemId,
-            kind: row.kind,
-            startsAt: row.startsAt?.toISOString() ?? null,
-            expiresAt: row.expiresAt?.toISOString() ?? null,
-            graceUntil: row.graceUntil?.toISOString() ?? null,
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const key = generateLicenseKey();
+      const keyHash = sha256Hex(key);
+      try {
+        const row = await this.prisma.$transaction(async (tx) => {
+          const created = await tx.licensingLicense.create({
+            data: {
+              id: randomUUID(),
+              ownerType: dto.ownerType,
+              ownerId: dto.ownerId,
+              ownerLabel: dto.ownerLabel ?? null,
+              productId: dto.productId,
+              planId: dto.planId ?? null,
+              contractItemId: dto.contractItemId ?? null,
+              kind,
+              status: 'active',
+              key_hash: keyHash,
+              key_prefix: key.slice(6, 10),
+              key_last4: key.slice(-4),
+              key_enc: encryptLicenseKey(key),
+              tokenVersion: 1,
+              startsAt,
+              expiresAt,
+              graceUntil,
+              ...(features.length > 0
+                ? { features: features as unknown as Prisma.InputJsonValue }
+                : {}),
+            },
+          });
+          await this.insertOutbox(tx, created.id, 'LicenseIssued', {
+            licenseId: created.id,
+            ownerType: created.ownerType,
+            ownerId: created.ownerId,
+            ownerLabel: created.ownerLabel,
+            productId: created.productId,
+            planId: created.planId,
+            contractItemId: created.contractItemId,
+            kind: created.kind,
+            startsAt: created.startsAt?.toISOString() ?? null,
+            expiresAt: created.expiresAt?.toISOString() ?? null,
+            graceUntil: created.graceUntil?.toISOString() ?? null,
             featureCodes: features.map((f) => f.code),
             channels: features.map((f) => f.channel),
             actor,
           });
-          await client.query('COMMIT');
-          return { license: this.toMasked(row, now), key };
-        } catch (e) {
-          if (isUniqueViolation(e)) continue; // colisão de key_hash (60-bit display): regenera
-          throw e;
-        }
+          return created;
+        });
+        return { license: this.toMasked(row, now), key };
+      } catch (e) {
+        if (isUniqueViolation(e)) continue; // colisão de key_hash (60-bit display): regenera
+        throw e;
       }
-      throw new ConflictException('não foi possível gerar chave única; tente novamente');
-    } catch (e) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        /* noop */
-      }
-      throw e;
-    } finally {
-      client.release();
     }
+    throw new ConflictException('não foi possível gerar chave única; tente novamente');
   }
 
   /**
@@ -540,58 +553,57 @@ export class LicensesService {
     const { expiresAt, graceUntil } = calcExpiry(startsAt, kind);
     const features = snapshotFromRow(prev.features);
 
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const key = generateLicenseKey();
-        try {
-          const { rows } = await client.query(
-            `INSERT INTO licenses (id, "ownerType", "ownerId", "ownerLabel", "productId", "planId", "contractItemId",
-              kind, status, key_hash, key_prefix, key_last4, key_enc, "tokenVersion",
-              "issuedAt", "startsAt", "expiresAt", "graceUntil", features, "createdAt", "updatedAt")
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active',$9,$10,$11,$12,1,now(),$13,$14,$15,$16,now(),now())
-             RETURNING ${SELECT_COLS}`,
-            [
-              randomUUID(), prev.ownerType, prev.ownerId, prev.ownerLabel, prev.productId, prev.planId,
-              prev.contractItemId, kind, sha256Hex(key), key.slice(6, 10), key.slice(-4),
-              encryptLicenseKey(key), startsAt, expiresAt, graceUntil,
-              features.length > 0 ? JSON.stringify(features) : null,
-            ],
-          );
-          const row = rows[0] as LicenseRow;
-          await this.insertOutbox(client, row.id, 'LicenseRenewed', {
-            licenseId: row.id,
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const key = generateLicenseKey();
+      try {
+        const row = await this.prisma.$transaction(async (tx) => {
+          const created = await tx.licensingLicense.create({
+            data: {
+              id: randomUUID(),
+              ownerType: prev.ownerType,
+              ownerId: prev.ownerId,
+              ownerLabel: prev.ownerLabel,
+              productId: prev.productId,
+              planId: prev.planId,
+              contractItemId: prev.contractItemId,
+              kind,
+              status: 'active',
+              key_hash: sha256Hex(key),
+              key_prefix: key.slice(6, 10),
+              key_last4: key.slice(-4),
+              key_enc: encryptLicenseKey(key),
+              tokenVersion: 1,
+              startsAt,
+              expiresAt,
+              graceUntil,
+              ...(features.length > 0
+                ? { features: features as unknown as Prisma.InputJsonValue }
+                : {}),
+            },
+          });
+          await this.insertOutbox(tx, created.id, 'LicenseRenewed', {
+            licenseId: created.id,
             previousLicenseId: prev.id,
-            ownerType: row.ownerType,
-            ownerId: row.ownerId,
-            ownerLabel: row.ownerLabel,
-            productId: row.productId,
-            kind: row.kind,
-            startsAt: row.startsAt?.toISOString() ?? null,
-            expiresAt: row.expiresAt?.toISOString() ?? null,
+            ownerType: created.ownerType,
+            ownerId: created.ownerId,
+            ownerLabel: created.ownerLabel,
+            productId: created.productId,
+            kind: created.kind,
+            startsAt: created.startsAt?.toISOString() ?? null,
+            expiresAt: created.expiresAt?.toISOString() ?? null,
             featureCodes: features.map((f) => f.code),
             channels: features.map((f) => f.channel),
             actor,
           });
-          await client.query('COMMIT');
-          return { license: this.toMasked(row, now), key, previousLicenseId: prev.id };
-        } catch (e) {
-          if (isUniqueViolation(e)) continue;
-          throw e;
-        }
+          return created;
+        });
+        return { license: this.toMasked(row, now), key, previousLicenseId: prev.id };
+      } catch (e) {
+        if (isUniqueViolation(e)) continue;
+        throw e;
       }
-      throw new ConflictException('não foi possível gerar chave única; tente novamente');
-    } catch (e) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        /* noop */
-      }
-      throw e;
-    } finally {
-      client.release();
     }
+    throw new ConflictException('não foi possível gerar chave única; tente novamente');
   }
 
   async suspendLicense(id: string, reason: string, actor: string): Promise<MaskedLicense> {
@@ -601,7 +613,7 @@ export class LicensesService {
     if (prev.status === 'suspended') throw new ConflictException('licença já suspensa');
     if (prev.status === 'pending_payment') throw new ConflictException('licença pendente não pode ser suspensa');
     if (eff === 'expired') throw new ConflictException('licença expirada não pode ser suspensa (renove)');
-    return this.mutate(id, `UPDATE licenses SET status = 'suspended', "updatedAt" = now() WHERE id = $1 RETURNING ${SELECT_COLS}`, 'LicenseSuspended', { reason, actor });
+    return this.mutate(id, { status: 'suspended' }, 'LicenseSuspended', { reason, actor });
   }
 
   /**
@@ -615,7 +627,7 @@ export class LicensesService {
     if (prev.status !== 'suspended') throw new ConflictException('só licença suspensa pode ser retomada');
     return this.mutate(
       id,
-      `UPDATE licenses SET status = 'active', "updatedAt" = now() WHERE id = $1 RETURNING ${SELECT_COLS}`,
+      { status: 'active' },
       'LicenseResumed',
       { reason, actor: actor ?? 'unknown', previousStatus: prev.status },
     );
@@ -681,44 +693,36 @@ export class LicensesService {
     // Trial/promo não herda graça (mesma regra de `calcExpiry`).
     const graceUntil = prev.kind === 'trial' ? expiresAt : new Date(expiresAt.getTime() + GRACE_MS);
 
-    const client = await this.pool.connect();
+    let row: LicenseRow;
     try {
-      await client.query('BEGIN');
-      const { rows } = await client.query(
-        `UPDATE licenses SET "expiresAt" = $2, "graceUntil" = $3, "updatedAt" = now()
-         WHERE id = $1 RETURNING ${SELECT_COLS}`,
-        [id, expiresAt.toISOString(), graceUntil.toISOString()],
-      );
-      if (rows.length === 0) throw new NotFoundException(`license ${id} não encontrada`);
-      const row = rows[0] as LicenseRow;
-      await this.insertOutbox(client, id, 'LicenseExtended', {
-        licenseId: id,
-        productId: row.productId,
-        ownerId: row.ownerId,
-        kind: row.kind,
-        months,
-        reason,
-        actor,
-        previousExpiresAt,
-        expiresAt: row.expiresAt?.toISOString() ?? null,
-        graceUntil: row.graceUntil?.toISOString() ?? null,
-        statusBefore: prev.status,
-        statusAfter: effectiveStatus(row, now),
-        // tokenVersion inalterado de propósito (ver doc da linha acima).
-        tokenVersion: row.tokenVersion,
+      row = await this.prisma.$transaction(async (tx) => {
+        const updated = await tx.licensingLicense.update({
+          where: { id },
+          data: { expiresAt, graceUntil },
+        });
+        await this.insertOutbox(tx, id, 'LicenseExtended', {
+          licenseId: id,
+          productId: updated.productId,
+          ownerId: updated.ownerId,
+          kind: updated.kind,
+          months,
+          reason,
+          actor,
+          previousExpiresAt,
+          expiresAt: updated.expiresAt?.toISOString() ?? null,
+          graceUntil: updated.graceUntil?.toISOString() ?? null,
+          statusBefore: prev.status,
+          statusAfter: effectiveStatus(updated, now),
+          // tokenVersion inalterado de propósito (ver doc da linha acima).
+          tokenVersion: updated.tokenVersion,
+        });
+        return updated;
       });
-      await client.query('COMMIT');
-      return { license: this.toMasked(row, now), previousExpiresAt };
     } catch (e) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        /* noop */
-      }
+      if (isNotFound(e)) throw new NotFoundException(`license ${id} não encontrada`);
       throw e;
-    } finally {
-      client.release();
     }
+    return { license: this.toMasked(row, now), previousExpiresAt };
   }
 
   /**
@@ -735,7 +739,7 @@ export class LicensesService {
     if (prev.status === 'revoked') throw new ConflictException('licença já revogada');
     return this.mutate(
       id,
-      `UPDATE licenses SET status = 'revoked', "tokenVersion" = "tokenVersion" + 1, "updatedAt" = now() WHERE id = $1 RETURNING ${SELECT_COLS}`,
+      { status: 'revoked', tokenVersion: { increment: 1 } },
       'LicenseRevoked',
       { reason, actor, tokenVersion: prev.tokenVersion + 1, ...(replacedBy ? { replacedBy } : {}) },
     );
@@ -758,8 +762,8 @@ export class LicensesService {
       throw new ConflictException('chave não recuperável (falha de decifração)');
     }
     const out = { licenseId: row.id, key, keyMasked: maskFromParts(row.key_last4) };
-    // E7 (Fase 9): revelação PG — trilha best-effort com SÓ keyMasked (decisão/guards inalterados).
-    void emitSecurityEvent(getSecurityEventPool(), {
+    // E7 (Fase 9): revelação — trilha best-effort com SÓ keyMasked (decisão/guards inalterados).
+    void emitSecurityEvent(getSecurityEventSink(), {
       type: 'KEY_REVEALED',
       entity: 'license',
       entityId: row.id,
@@ -805,124 +809,125 @@ export class LicensesService {
     let promoBasePrefix: string | null = null;
     let promoBaseHash: string | null = null;
     if (input.promotionId) {
-      const pr = await this.pool.query(
-        `SELECT "keyBasePrefix", "keyBaseHash" FROM promotions WHERE id = $1`,
-        [input.promotionId],
-      );
-      const prow = pr.rows[0] as { keyBasePrefix: string | null; keyBaseHash: string | null } | undefined;
-      promoBasePrefix = prow?.keyBasePrefix ?? null;
-      promoBaseHash = prow?.keyBaseHash ?? null;
+      const promo = await this.prisma.licensingPromotion.findUnique({
+        where: { id: input.promotionId },
+        select: { keyBasePrefix: true, keyBaseHash: true },
+      });
+      promoBasePrefix = promo?.keyBasePrefix ?? null;
+      promoBaseHash = promo?.keyBaseHash ?? null;
     }
 
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      // 1. Claim idempotente (dedupe físico do pagamento).
-      const claim = await client.query(
-        `INSERT INTO outbox_events (id, "eventId", aggregate, "aggregateId", type, payload, "occurredAt", published, "createdAt")
-         VALUES ($1,$2,'LicensePayment',$3,'LicenseIssueClaim',$4,now(),false,now())
-         ON CONFLICT ("eventId") DO NOTHING`,
-        [
-          randomUUID(),
-          `lic-claim:${input.eventId}`,
-          input.paymentId,
-          JSON.stringify({ paymentId: input.paymentId, externalId: input.externalId, orderId: input.orderId ?? null }),
-        ],
-      );
-      if ((claim.rowCount ?? 0) === 0) {
-        await client.query('ROLLBACK');
-        return { duplicate: true };
-      }
-      // 2. Emissão (mesma base do issueLicense, startsAt = paidAt).
-      const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-      for (let attempt = 0; attempt < 5; attempt++) {
-        let key: string;
-        if (promoBasePrefix && promoBaseHash) {
-          const hex = createHash('sha256').update(promoBaseHash + ':' + input.ownerId + ':' + attempt).digest('hex');
-          let suffix = '';
-          for (let i = 0; i < 4; i++) {
-            const byte = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-            suffix += ALPHABET[byte % ALPHABET.length];
-          }
-          key = promoBasePrefix + suffix;
-        } else {
-          key = generateLicenseKey();
-        }
-        const keyHash = sha256Hex(key);
+    return this.prisma.$transaction(
+      async (tx): Promise<{ duplicate: boolean; license?: MaskedLicense; key?: string }> => {
+        // 1. Claim idempotente (dedupe físico do pagamento).
         try {
-          const { rows } = await client.query(
-            `INSERT INTO licenses (id, "ownerType", "ownerId", "ownerLabel", "productId", "planId", "contractItemId",
-              kind, status, key_hash, key_prefix, key_last4, key_enc, "tokenVersion",
-              "issuedAt", "startsAt", "expiresAt", "graceUntil", features, "promotionId", "createdAt", "updatedAt")
-             VALUES ($1,$2,$3,$4,$5,$6,NULL,$7,'active',$8,$9,$10,$11,1,now(),$12,$13,$14,$15,$16,now(),now())
-             RETURNING ${SELECT_COLS}`,
-            [
-              randomUUID(), input.ownerType, input.ownerId, input.ownerLabel ?? null,
-              input.productId, input.planId ?? null, kind, keyHash, key.slice(6, 10), key.slice(-4),
-              encryptLicenseKey(key), startsAt, expiresAt, graceUntil,
-              features.length > 0 ? JSON.stringify(features) : null,
-              input.promotionId ?? null,
-            ],
-          );
-          const row = rows[0] as LicenseRow;
-          await this.insertOutbox(client, row.id, 'LicenseIssued', {
-            licenseId: row.id,
-            ownerType: row.ownerType,
-            ownerId: row.ownerId,
-            productId: row.productId,
-            planId: row.planId,
-            kind: row.kind,
-            startsAt: row.startsAt?.toISOString() ?? null,
-            expiresAt: row.expiresAt?.toISOString() ?? null,
-            graceUntil: row.graceUntil?.toISOString() ?? null,
-            featureCodes: features.map((f) => f.code),
-            channels: features.map((f) => f.channel),
-            paymentId: input.paymentId,
-            externalId: input.externalId,
-            orderId: input.orderId ?? null,
-            amountCents: input.amountCents,
-            actor: input.actor,
+          await tx.licensingOutboxEvent.create({
+            data: {
+              id: randomUUID(),
+              eventId: `lic-claim:${input.eventId}`,
+              aggregate: 'LicensePayment',
+              aggregateId: input.paymentId,
+              type: 'LicenseIssueClaim',
+              payload: {
+                paymentId: input.paymentId,
+                externalId: input.externalId,
+                orderId: input.orderId ?? null,
+              },
+            },
           });
-          if (input.promotionId) {
-            const promoRes = await client.query(
-              `SELECT "commissionPercent" FROM promotions WHERE id = $1`,
-              [input.promotionId],
-            );
-            const commissionPercent = (promoRes.rows[0] as { commissionPercent: number } | undefined)?.commissionPercent ?? 0;
-            const commissionCents = Math.round((input.amountCents * commissionPercent) / 100);
-            await client.query(
-              `INSERT INTO promotion_activations (id, "promotionId", "licenseId", "customerId", "keyHash", "keyMasked", "amountPaidCents", "commissionCents", "commissionStatus", "activatedAt")
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'PENDING',now())`,
-              [
-                randomUUID(),
-                input.promotionId,
-                row.id,
-                input.ownerId,
-                sha256Hex(key),
-                `AURUM-••••-••••-${row.key_last4}`,
-                input.amountCents,
-                commissionCents,
-              ],
-            );
-          }
-          await client.query('COMMIT');
-          return { duplicate: false, license: this.toMasked(row, now), key };
         } catch (e) {
-          if (isUniqueViolation(e)) continue; // colisão de key_hash: regenera
+          if (isUniqueViolation(e)) return { duplicate: true };
           throw e;
         }
-      }
-      throw new ConflictException('não foi possível gerar chave única; tente novamente');
-    } catch (e) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        /* noop */
-      }
-      throw e;
-    } finally {
-      client.release();
-    }
+        // 2. Emissão (mesma base do issueLicense, startsAt = paidAt).
+        const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+        for (let attempt = 0; attempt < 5; attempt++) {
+          let key: string;
+          if (promoBasePrefix && promoBaseHash) {
+            const hex = createHash('sha256').update(promoBaseHash + ':' + input.ownerId + ':' + attempt).digest('hex');
+            let suffix = '';
+            for (let i = 0; i < 4; i++) {
+              const byte = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+              suffix += ALPHABET[byte % ALPHABET.length];
+            }
+            key = promoBasePrefix + suffix;
+          } else {
+            key = generateLicenseKey();
+          }
+          const keyHash = sha256Hex(key);
+          try {
+            const row = await tx.licensingLicense.create({
+              data: {
+                id: randomUUID(),
+                ownerType: input.ownerType,
+                ownerId: input.ownerId,
+                ownerLabel: input.ownerLabel ?? null,
+                productId: input.productId,
+                planId: input.planId ?? null,
+                kind,
+                status: 'active',
+                key_hash: keyHash,
+                key_prefix: key.slice(6, 10),
+                key_last4: key.slice(-4),
+                key_enc: encryptLicenseKey(key),
+                tokenVersion: 1,
+                startsAt,
+                expiresAt,
+                graceUntil,
+                promotionId: input.promotionId ?? null,
+                ...(features.length > 0
+                  ? { features: features as unknown as Prisma.InputJsonValue }
+                  : {}),
+              },
+            });
+            await this.insertOutbox(tx, row.id, 'LicenseIssued', {
+              licenseId: row.id,
+              ownerType: row.ownerType,
+              ownerId: row.ownerId,
+              productId: row.productId,
+              planId: row.planId,
+              kind: row.kind,
+              startsAt: row.startsAt?.toISOString() ?? null,
+              expiresAt: row.expiresAt?.toISOString() ?? null,
+              graceUntil: row.graceUntil?.toISOString() ?? null,
+              featureCodes: features.map((f) => f.code),
+              channels: features.map((f) => f.channel),
+              paymentId: input.paymentId,
+              externalId: input.externalId,
+              orderId: input.orderId ?? null,
+              amountCents: input.amountCents,
+              actor: input.actor,
+            });
+            if (input.promotionId) {
+              const promo = await tx.licensingPromotion.findUnique({
+                where: { id: input.promotionId },
+                select: { commissionPercent: true },
+              });
+              const commissionPercent = promo?.commissionPercent ?? 0;
+              const commissionCents = Math.round((input.amountCents * commissionPercent) / 100);
+              await tx.licensingPromotionActivation.create({
+                data: {
+                  id: randomUUID(),
+                  promotionId: input.promotionId,
+                  licenseId: row.id,
+                  customerId: input.ownerId,
+                  keyHash: sha256Hex(key),
+                  keyMasked: `AURUM-••••-••••-${row.key_last4}`,
+                  amountPaidCents: input.amountCents,
+                  commissionCents,
+                  commissionStatus: 'PENDING',
+                },
+              });
+            }
+            return { duplicate: false, license: this.toMasked(row, now), key };
+          } catch (e) {
+            if (isUniqueViolation(e)) continue; // colisão de key_hash: regenera
+            throw e;
+          }
+        }
+        throw new ConflictException('não foi possível gerar chave única; tente novamente');
+      },
+    );
   }
 
   /**
@@ -961,30 +966,38 @@ export class LicensesService {
     const batchId = randomUUID().slice(0, 8);
     const ownerId = `promo:${batchId}`;
     const items: Array<{ licenseId: string; key: string; keyMasked: string; expiresAt: string | null }> = [];
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
+    await this.prisma.$transaction(async (tx) => {
       for (let i = 0; i < qty; i++) {
         let inserted: LicenseRow | null = null;
         for (let attempt = 0; attempt < 3; attempt++) {
           const key = generateLicenseKey();
           try {
-            const { rows } = await client.query(
-              `INSERT INTO licenses (id, "ownerType", "ownerId", "ownerLabel", "productId", "planId", "contractItemId",
-                kind, status, key_hash, key_prefix, key_last4, key_enc, "tokenVersion", "maxDevices",
-                "issuedAt", "startsAt", "expiresAt", "graceUntil", features, "createdAt", "updatedAt")
-               VALUES ($1,'PROMO',$2,$3,$4,$5,NULL,$6,'active',$7,$8,$9,$10,1,$11,now(),$12,$13,$14,$15,now(),now())
-               RETURNING ${SELECT_COLS}`,
-              [
-                randomUUID(), ownerId, dto.ownerLabel ?? dto.note ?? null,
-                dto.productId, dto.planId ?? null, kind,
-                sha256Hex(key), key.slice(6, 10), key.slice(-4), encryptLicenseKey(key),
-                maxDevices, startsAt, expiresAt, graceUntil,
-                features.length > 0 ? JSON.stringify(features) : null,
-              ],
-            );
-            inserted = rows[0] as LicenseRow;
-            await this.insertOutbox(client, inserted.id, 'LicenseIssued', {
+            const created = await tx.licensingLicense.create({
+              data: {
+                id: randomUUID(),
+                ownerType: 'PROMO',
+                ownerId,
+                ownerLabel: dto.ownerLabel ?? dto.note ?? null,
+                productId: dto.productId,
+                planId: dto.planId ?? null,
+                kind,
+                status: 'active',
+                key_hash: sha256Hex(key),
+                key_prefix: key.slice(6, 10),
+                key_last4: key.slice(-4),
+                key_enc: encryptLicenseKey(key),
+                tokenVersion: 1,
+                maxDevices,
+                startsAt,
+                expiresAt,
+                graceUntil,
+                ...(features.length > 0
+                  ? { features: features as unknown as Prisma.InputJsonValue }
+                  : {}),
+              },
+            });
+            inserted = created;
+            await this.insertOutbox(tx, inserted.id, 'LicenseIssued', {
               licenseId: inserted.id,
               ownerType: 'PROMO',
               ownerId,
@@ -1016,55 +1029,52 @@ export class LicensesService {
         }
         if (!inserted) throw new ConflictException('não foi possível gerar chave única; tente novamente');
       }
-      await client.query('COMMIT');
-      return { batchId, kind, expiresAt: expiresAt ? (expiresAt as Date).toISOString() : null, items };
-    } catch (e) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        /* noop */
-      }
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
+    return { batchId, kind, expiresAt: expiresAt ? (expiresAt as Date).toISOString() : null, items };
   }
 
   private async loadRow(id: string): Promise<LicenseRow> {
-    const { rows } = await this.pool.query(`SELECT ${SELECT_COLS} FROM licenses WHERE id = $1`, [id]);
-    if (rows.length === 0) throw new NotFoundException(`license ${id} não encontrada`);
-    return rows[0] as LicenseRow;
+    const row = await this.prisma.licensingLicense.findUnique({ where: { id } });
+    if (!row) throw new NotFoundException(`license ${id} não encontrada`);
+    return row;
   }
 
-  private async mutate(id: string, sql: string, type: (typeof LICENSE_OUTBOX_TYPES)[number], extra: Record<string, unknown>): Promise<MaskedLicense> {
-    const client = await this.pool.connect();
+  private async mutate(
+    id: string,
+    data: Prisma.LicensingLicenseUpdateInput,
+    type: (typeof LICENSE_OUTBOX_TYPES)[number],
+    extra: Record<string, unknown>,
+  ): Promise<MaskedLicense> {
     try {
-      await client.query('BEGIN');
-      const { rows } = await client.query(sql, [id]);
-      if (rows.length === 0) throw new NotFoundException(`license ${id} não encontrada`);
-      const row = rows[0] as LicenseRow;
-      await this.insertOutbox(client, row.id, type, { licenseId: row.id, ...extra });
-      await client.query('COMMIT');
+      const row = await this.prisma.$transaction(async (tx) => {
+        const updated = await tx.licensingLicense.update({ where: { id }, data });
+        await this.insertOutbox(tx, updated.id, type, { licenseId: updated.id, ...extra });
+        return updated;
+      });
       return this.toMasked(row);
     } catch (e) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        /* noop */
-      }
+      if (isNotFound(e)) throw new NotFoundException(`license ${id} não encontrada`);
       throw e;
-    } finally {
-      client.release();
     }
   }
 
-  private async insertOutbox(client: PoolClient, aggregateId: string, type: string, payload: Record<string, unknown>): Promise<string> {
+  private async insertOutbox(
+    tx: Prisma.TransactionClient,
+    aggregateId: string,
+    type: string,
+    payload: Record<string, unknown>,
+  ): Promise<string> {
     const eventId = randomUUID();
-    await client.query(
-      `INSERT INTO outbox_events (id, "eventId", aggregate, "aggregateId", type, payload, "occurredAt", published, "createdAt")
-       VALUES ($1,$2,'License',$3,$4,$5,now(),false,now())`,
-      [randomUUID(), eventId, aggregateId, type, JSON.stringify(payload)],
-    );
+    await tx.licensingOutboxEvent.create({
+      data: {
+        id: randomUUID(),
+        eventId,
+        aggregate: 'License',
+        aggregateId,
+        type,
+        payload: payload as Prisma.InputJsonValue,
+      },
+    });
     return eventId;
   }
 }

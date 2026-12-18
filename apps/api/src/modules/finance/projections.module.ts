@@ -2,11 +2,13 @@
  * Projeções financeiras (Fase 5) — módulo Nest.
  * Importado pelo FinanceModule (wiring aditivo; núcleo finance intacto).
  * Fonte default em memória (vazia); o dono do finance core troca
- * PROJECTION_SOURCE pelo adaptador Prisma/PG sem tocar nestes arquivos.
+ * PROJECTION_SOURCE pelo adaptador Prisma sem tocar nestes arquivos.
+ * Store: Prisma/SQLite (`FinanceProjectionSnapshot`) via PrismaService global.
  */
 
 import { Module } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { PrismaService } from '../../common/prisma/prisma.service';
 import { ProjectionsController } from './projections.controller';
 import { FinanceProjectionsGuard, InternalProjectionKeyGuard } from './projections.guard';
 import { ProjectionMetrics } from './projections.metrics';
@@ -24,7 +26,7 @@ import { ProjectionsService } from './projections.service';
     FinanceProjectionsGuard,
     InternalProjectionKeyGuard,
     { provide: PROJECTION_SOURCE, useClass: InMemoryProjectionSource },
-    { provide: PROJECTION_STORE, useFactory: createSnapshotStore },
+    { provide: PROJECTION_STORE, useFactory: createSnapshotStore, inject: [PrismaService] },
     { provide: PROJECTION_QUEUE, useFactory: createProjectionQueue },
     ProjectionsService,
   ],

@@ -15,9 +15,7 @@ import {
 import {
   OUTBOX_RELAY_BATCH,
   OUTBOX_RELAY_DOMAINS,
-  buildClaimBatchSql,
-  buildMarkPublishedSql,
-  buildPurgeSql,
+  type OutboxClaimRow,
   relayJobId,
   relayOutboxBatch,
 } from '../../common/outbox/outbox-relay';
@@ -124,34 +122,30 @@ describe('eventId de outbox x jobId do relay (formato canônico)', () => {
 });
 
 describe('outbox-relay', () => {
-  it('claim usa FOR UPDATE SKIP LOCKED em lote de 100, mais antigos primeiro', () => {
-    const sql = buildClaimBatchSql();
-    expect(sql).toContain('FOR UPDATE SKIP LOCKED');
-    expect(sql).toContain(`LIMIT ${OUTBOX_RELAY_BATCH}`);
-    expect(sql).toContain('published = false');
-    expect(sql).toContain('ORDER BY "occurredAt" ASC');
-  });
-
   it('cobre billing + domínios existentes', () => {
     expect(OUTBOX_RELAY_DOMAINS).toContain('billing');
-    for (const d of ['auth', 'access', 'licensing', 'communications']) {
+    for (const d of ['auth', 'access', 'licensing', 'finance']) {
       expect(OUTBOX_RELAY_DOMAINS).toContain(d);
     }
   });
 
   it('publica com jobId=eventId e marca published', async () => {
-    const rows = [
+    const rows: OutboxClaimRow[] = [
       { eventId: 'evt-1', aggregate: 'payment', aggregateId: 'p1', type: 'billing.payment.confirmed.v1', payload: {}, occurredAt: '2026-10-10T00:00:00.000Z' },
       { eventId: 'evt-2', aggregate: 'payment', aggregateId: 'p2', type: 'billing.payment.failed.v1', payload: {}, occurredAt: '2026-10-10T00:00:00.000Z' },
     ];
-    const queries: Array<{ sql: string; params?: unknown[] }> = [];
+    const claims: number[] = [];
+    const marked: string[][] = [];
     const added: Array<{ type: string; opts: { jobId: string } }> = [];
     const out = await relayOutboxBatch(
       {
-        query: async (sql: string, params?: unknown[]) => {
-          queries.push({ sql, params });
-          if (sql.startsWith('SELECT')) return { rowCount: 2, rows: rows as unknown as Array<Record<string, unknown>> };
-          return { rowCount: 2, rows: [] };
+        claim: async (limit) => {
+          claims.push(limit);
+          return rows;
+        },
+        markPublished: async (ids) => {
+          marked.push(ids);
+          return ids.length;
         },
       },
       {
@@ -161,19 +155,11 @@ describe('outbox-relay', () => {
         },
       },
     );
+    expect(claims).toEqual([OUTBOX_RELAY_BATCH]);
     expect(out).toEqual({ claimed: 2, published: 2, eventIds: ['evt-1', 'evt-2'] });
     expect(added.map((a) => a.opts.jobId)).toEqual(['evt-1', 'evt-2']);
     expect(added[0].opts.jobId).toBe(relayJobId('evt-1'));
-    const mark = queries.find((q) => q.sql.startsWith('UPDATE'));
-    expect(mark?.sql).toBe(buildMarkPublishedSql());
-    expect(mark?.params).toEqual([['evt-1', 'evt-2']]);
-  });
-
-  it('purge 30d SÓ de publicados (TODO job)', () => {
-    const sql = buildPurgeSql();
-    expect(sql).toContain('published = true');
-    expect(sql).toContain(`interval '30 days'`);
-    expect(sql.startsWith('DELETE')).toBe(true);
+    expect(marked).toEqual([['evt-1', 'evt-2']]);
   });
 });
 

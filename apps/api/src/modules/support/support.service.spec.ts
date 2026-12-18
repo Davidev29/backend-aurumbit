@@ -1,8 +1,31 @@
+import { createTestDb, type TestDb } from '../../common/testing/sqlite-test-db';
 import { SupportService } from './support.service';
 
+jest.setTimeout(30_000);
+
 describe('SupportService (canal de atendimento)', () => {
-  it('cria conversa com boas-vindas, posta mensagens e marca leitura', () => {
-    const svc = new SupportService();
+  let db: TestDb;
+  let svc: SupportService;
+
+  beforeAll(async () => {
+    db = await createTestDb();
+  });
+
+  afterAll(async () => {
+    await db.cleanup();
+  });
+
+  beforeEach(async () => {
+    await db.prisma.communicationsChatMessage.deleteMany();
+    await db.prisma.communicationsChatConversation.deleteMany();
+    svc = new SupportService(db.prisma);
+  });
+
+  afterEach(async () => {
+    await svc.flush();
+  });
+
+  it('cria conversa com boas-vindas, posta mensagens e marca leitura', async () => {
     const { conversation, token } = svc.createConversation({
       visitorName: 'Maria',
       origin: 'landpage',
@@ -30,8 +53,7 @@ describe('SupportService (canal de atendimento)', () => {
     expect(svc.resolveWithToken(conversation.id, 'token-errado', false)).toBeNull();
   });
 
-  it('lista conversas ordenadas e atualiza status', () => {
-    const svc = new SupportService();
+  it('lista conversas ordenadas e atualiza status', async () => {
     const c1 = svc.createConversation({ visitorName: 'A', origin: 'landpage' });
     const c2 = svc.createConversation({ visitorName: 'B', origin: 'portal' });
     const list = svc.listConversations();
@@ -41,8 +63,7 @@ describe('SupportService (canal de atendimento)', () => {
     expect(patched?.status).toBe('closed');
   });
 
-  it('arquiva e restaura: sai da fila, fica na lixeira, mensagens preservadas', () => {
-    const svc = new SupportService();
+  it('arquiva e restaura: sai da fila, fica na lixeira, mensagens preservadas', async () => {
     const c1 = svc.createConversation({ visitorName: 'A', origin: 'landpage' });
     const c2 = svc.createConversation({ visitorName: 'B', origin: 'portal' });
     svc.postMessage(c1.conversation.id, { sender: 'visitor', body: 'spam sem sequência' });
@@ -64,7 +85,18 @@ describe('SupportService (canal de atendimento)', () => {
   });
 
   it('arquivar conversa inexistente retorna null', () => {
-    const svc = new SupportService();
     expect(svc.setArchived('chat-inexistente', true)).toBeNull();
+  });
+
+  it('persiste via Prisma e hidrata um processo novo (conversa, mensagens e lixeira)', async () => {
+    const { conversation } = svc.createConversation({ visitorName: 'Ana', origin: 'portal' });
+    svc.postMessage(conversation.id, { sender: 'visitor', body: 'oi' });
+    svc.setArchived(conversation.id, true);
+    await svc.flush();
+
+    const revived = new SupportService(db.prisma);
+    await revived.onModuleInit();
+    expect(revived.listArchived().map((c) => c.id)).toEqual([conversation.id]);
+    expect(revived.listMessages(conversation.id).map((m) => m.body)).toContain('oi');
   });
 });

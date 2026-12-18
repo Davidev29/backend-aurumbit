@@ -1,15 +1,14 @@
 import {
   BadRequestException,
   ConflictException,
-  Inject,
   Injectable,
   Logger,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import { Pool, PoolClient } from 'pg';
-import { BILLING_POOL } from './billing-pool.provider';
+import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   CancelDto,
   CheckoutOrderDto,
@@ -30,14 +29,89 @@ import {
 } from './billing-transitions';
 
 function isUniqueViolation(e: unknown): boolean {
-  return typeof e === 'object' && e !== null && (e as { code?: string }).code === '23505';
+  return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
 }
 
-const CUSTOMER_COLS = `id, "userId", "asaasCustomerId", name, email, "cpfCnpj", "createdAt", "updatedAt"`;
-const SUBSCRIPTION_COLS = `id, "customerId", "asaasSubscriptionId", status, "planRef", "billingInterval", "idempotencyKey", "currentPeriodStart", "currentPeriodEnd", "canceledAt", "createdAt", "updatedAt"`;
-const INVOICE_COLS = `id, number, "customerId", "subscriptionId", "orderId", "asaasInvoiceId", status, "billingInterval", "productId", "planRef", "amountCents", "discountCents", "fineCents", "interestCents", "dueDate", "paidAt", "idempotencyKey", "createdAt", "updatedAt"`;
-const PAYMENT_COLS = `id, provider, "externalId", "customerId", "invoiceId", "amountCents", method, status, "idempotencyKey", "paidAt", version, "occurredAt", "createdAt", "updatedAt"`;
-const REFUND_COLS = `id, "paymentId", provider, "externalId", "amountCents", status, "idempotencyKey", reason, "createdAt", "updatedAt"`;
+// Selects espelham as antigas listas de colunas (contrato público inalterado).
+const CUSTOMER_SELECT = {
+  id: true,
+  userId: true,
+  asaasCustomerId: true,
+  name: true,
+  email: true,
+  cpfCnpj: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.BillingCustomerSelect;
+
+const SUBSCRIPTION_SELECT = {
+  id: true,
+  customerId: true,
+  asaasSubscriptionId: true,
+  status: true,
+  planRef: true,
+  billingInterval: true,
+  idempotencyKey: true,
+  currentPeriodStart: true,
+  currentPeriodEnd: true,
+  canceledAt: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.BillingSubscriptionSelect;
+
+const INVOICE_SELECT = {
+  id: true,
+  number: true,
+  customerId: true,
+  subscriptionId: true,
+  orderId: true,
+  asaasInvoiceId: true,
+  status: true,
+  billingInterval: true,
+  productId: true,
+  planRef: true,
+  amountCents: true,
+  discountCents: true,
+  fineCents: true,
+  interestCents: true,
+  dueDate: true,
+  paidAt: true,
+  idempotencyKey: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.BillingInvoiceSelect;
+
+const PAYMENT_SELECT = {
+  id: true,
+  provider: true,
+  externalId: true,
+  customerId: true,
+  invoiceId: true,
+  amountCents: true,
+  method: true,
+  status: true,
+  idempotencyKey: true,
+  paidAt: true,
+  version: true,
+  occurredAt: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.BillingPaymentSelect;
+
+const REFUND_SELECT = {
+  id: true,
+  paymentId: true,
+  provider: true,
+  externalId: true,
+  amountCents: true,
+  status: true,
+  idempotencyKey: true,
+  reason: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.BillingRefundSelect;
+
+type InvoiceRow = Prisma.BillingInvoiceGetPayload<{ select: typeof INVOICE_SELECT }>;
 
 // Fase 8: intervalos comerciais (espelham products.ProductPlan.billingInterval).
 // Validação server-side em Subscription/Invoice/checkout (ROADMAP Fase 8).
@@ -57,16 +131,17 @@ function assertBillingInterval(v: unknown, where: string): asserts v is BillingI
 // idempotentes por eventId.
 export const BILLING_OUTBOX_AGGREGATES = ['Payment', 'Invoice', 'Subscription', 'Refund'] as const;
 
-// Fase 4 — Billing core. Pool PG próprio (DATABASE_URL_BILLING); sem
-// acesso a outros domínios. Toda mutação insere o OutboxEvent na mesma
-// transação (relay publica; consumidores idempotentes por eventId).
+// Fase 4 — Billing core. Persistência via Prisma/SQLite (schema único,
+// models billing.*); sem acesso a outros domínios. Toda mutação insere o
+// OutboxEvent na mesma transação (relay publica; consumidores idempotentes
+// por eventId).
 // Webhook controller: outro workstream — aqui só modelo + transições +
 // hooks de aplicação (confirm/complete) reutilizáveis pelo pipeline.
 @Injectable()
 export class BillingService {
   private readonly logger = new Logger(BillingService.name);
 
-  constructor(@Inject(BILLING_POOL) private readonly pool: Pool) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   /**
    * Ilegal → 422 + alerta `billing.transition_rejected`, SEM sobrescrever
@@ -101,20 +176,26 @@ export class BillingService {
   // -- Customer espelho -------------------------------------------------
 
   async syncCustomer(dto: SyncCustomerDto) {
+    // COALESCE(EXCLUDED.x, customers.x): campo ausente no payload preserva o atual.
+    const update: Prisma.BillingCustomerUpdateInput = { updatedAt: new Date() };
+    if (dto.asaasCustomerId != null) update.asaasCustomerId = dto.asaasCustomerId;
+    if (dto.name != null) update.name = dto.name;
+    if (dto.email != null) update.email = dto.email;
+    if (dto.cpfCnpj != null) update.cpfCnpj = dto.cpfCnpj;
     try {
-      const { rows } = await this.pool.query(
-        `INSERT INTO customers (id, "userId", "asaasCustomerId", name, email, "cpfCnpj", "createdAt", "updatedAt")
-         VALUES ($1,$2,$3,$4,$5,$6,now(),now())
-         ON CONFLICT ("userId") DO UPDATE SET
-           "asaasCustomerId" = COALESCE(EXCLUDED."asaasCustomerId", customers."asaasCustomerId"),
-           name = COALESCE(EXCLUDED.name, customers.name),
-           email = COALESCE(EXCLUDED.email, customers.email),
-           "cpfCnpj" = COALESCE(EXCLUDED."cpfCnpj", customers."cpfCnpj"),
-           "updatedAt" = now()
-         RETURNING ${CUSTOMER_COLS}`,
-        [randomUUID(), dto.userId, dto.asaasCustomerId ?? null, dto.name ?? null, dto.email ?? null, dto.cpfCnpj ?? null],
-      );
-      return rows[0];
+      return await this.prisma.billingCustomer.upsert({
+        where: { userId: dto.userId },
+        create: {
+          id: randomUUID(),
+          userId: dto.userId,
+          asaasCustomerId: dto.asaasCustomerId ?? null,
+          name: dto.name ?? null,
+          email: dto.email ?? null,
+          cpfCnpj: dto.cpfCnpj ?? null,
+        },
+        update,
+        select: CUSTOMER_SELECT,
+      });
     } catch (e) {
       if (isUniqueViolation(e)) {
         throw new ConflictException('asaasCustomerId já vinculado a outro titular');
@@ -133,31 +214,39 @@ export class BillingService {
     }
     if (dto.billingInterval !== undefined) assertBillingInterval(dto.billingInterval, 'invoice');
     if (dto.orderId) {
-      const { rows } = await this.pool.query(
-        `SELECT ${INVOICE_COLS} FROM invoices WHERE "orderId" = $1`,
-        [dto.orderId],
-      );
-      if (rows.length > 0) return rows[0];
+      const existing = await this.prisma.billingInvoice.findUnique({
+        where: { orderId: dto.orderId },
+        select: INVOICE_SELECT,
+      });
+      if (existing) return existing;
     }
     const year = new Date().getUTCFullYear();
     for (let attempt = 0; attempt < 5; attempt++) {
       const number = buildInvoiceNumber(year);
       try {
-        const { rows } = await this.pool.query(
-          `INSERT INTO invoices (id, number, "customerId", "subscriptionId", "orderId", "asaasInvoiceId",
-             status, "billingInterval", "productId", "planRef", "promotionId", "amountCents", "discountCents", "fineCents", "interestCents", "dueDate", "idempotencyKey",
-             "createdAt", "updatedAt")
-           VALUES ($1,$2,$3,$4,$5,$6,'DRAFT',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,now(),now())
-           RETURNING ${INVOICE_COLS}`,
-          [
-            randomUUID(), number, dto.customerId, dto.subscriptionId ?? null,
-            dto.orderId ?? null, dto.asaasInvoiceId ?? null, dto.billingInterval ?? null,
-            dto.productId ?? null, dto.planRef ?? null, dto.promotionId ?? null, dto.amountCents,
-            dto.discountCents ?? 0, dto.fineCents ?? 0, dto.interestCents ?? 0,
-            dto.dueDate, idempotencyKey ?? null,
-          ],
-        );
-        return rows[0];
+        return await this.prisma.billingInvoice.create({
+          data: {
+            id: randomUUID(),
+            number,
+            customerId: dto.customerId,
+            subscriptionId: dto.subscriptionId ?? null,
+            orderId: dto.orderId ?? null,
+            asaasInvoiceId: dto.asaasInvoiceId ?? null,
+            status: 'DRAFT',
+            billingInterval: dto.billingInterval ?? null,
+            productId: dto.productId ?? null,
+            planRef: dto.planRef ?? null,
+            promotionId: dto.promotionId ?? null,
+            amountCents: dto.amountCents,
+            discountCents: dto.discountCents ?? 0,
+            fineCents: dto.fineCents ?? 0,
+            interestCents: dto.interestCents ?? 0,
+            // dueDate é obrigatório no banco: ausência segue erro interno (como no INSERT antigo).
+            dueDate: new Date(dto.dueDate as string),
+            idempotencyKey: idempotencyKey ?? null,
+          },
+          select: INVOICE_SELECT,
+        });
       } catch (e) {
         if (!isUniqueViolation(e)) throw e;
         // Colisão de number → regenera; colisão de chave/orderId (race) → replay.
@@ -166,11 +255,11 @@ export class BillingService {
           if (existing) return existing;
         }
         if (dto.orderId) {
-          const { rows } = await this.pool.query(
-            `SELECT ${INVOICE_COLS} FROM invoices WHERE "orderId" = $1`,
-            [dto.orderId],
-          );
-          if (rows.length > 0) return rows[0];
+          const existing = await this.prisma.billingInvoice.findUnique({
+            where: { orderId: dto.orderId },
+            select: INVOICE_SELECT,
+          });
+          if (existing) return existing;
         }
       }
     }
@@ -178,17 +267,19 @@ export class BillingService {
   }
 
   private async findInvoiceByKey(key: string) {
-    const { rows } = await this.pool.query(
-      `SELECT ${INVOICE_COLS} FROM invoices WHERE "idempotencyKey" = $1`,
-      [key],
-    );
-    return rows[0] ?? null;
+    return this.prisma.billingInvoice.findUnique({
+      where: { idempotencyKey: key },
+      select: INVOICE_SELECT,
+    });
   }
 
   async getInvoice(id: string) {
-    const { rows } = await this.pool.query(`SELECT ${INVOICE_COLS} FROM invoices WHERE id = $1`, [id]);
-    if (rows.length === 0) throw new NotFoundException(`invoice ${id} não encontrada`);
-    return rows[0];
+    const row = await this.prisma.billingInvoice.findUnique({
+      where: { id },
+      select: INVOICE_SELECT,
+    });
+    if (!row) throw new NotFoundException(`invoice ${id} não encontrada`);
+    return row;
   }
 
   /**
@@ -204,42 +295,42 @@ export class BillingService {
     cursor?: string;
   }): Promise<{ data: unknown[]; meta: { nextCursor: string | null; limit: number } }> {
     const limit = Math.min(Math.max(filters.limit ?? 20, 1), 100);
-    const conds: string[] = [];
-    const params: unknown[] = [];
-    if (filters.status) {
-      params.push(filters.status);
-      conds.push(`status = $${params.length}`);
-    }
-    if (filters.dueFrom) {
-      params.push(filters.dueFrom);
-      conds.push(`"dueDate" >= $${params.length}`);
-    }
-    if (filters.dueTo) {
-      params.push(filters.dueTo);
-      conds.push(`"dueDate" <= $${params.length}`);
+    const where: Prisma.BillingInvoiceWhereInput = {};
+    if (filters.status) where.status = filters.status;
+    if (filters.dueFrom || filters.dueTo) {
+      where.dueDate = {
+        ...(filters.dueFrom ? { gte: new Date(filters.dueFrom) } : {}),
+        ...(filters.dueTo ? { lte: new Date(filters.dueTo) } : {}),
+      };
     }
     if (filters.cursor) {
-      const { rows: anchor } = await this.pool.query(
-        `SELECT "createdAt", id FROM invoices WHERE id = $1`,
-        [filters.cursor],
-      );
+      const anchor = await this.prisma.billingInvoice.findUnique({
+        where: { id: filters.cursor },
+        select: { createdAt: true, id: true },
+      });
       // Cursor desconhecido → ignora (começa do início; documentado).
-      if (anchor.length > 0) {
-        params.push(anchor[0].createdAt, filters.cursor);
-        conds.push(`(("createdAt", id) > ($${params.length - 1}, $${params.length}))`);
+      if (anchor) {
+        where.AND = [
+          {
+            OR: [
+              { createdAt: { gt: anchor.createdAt } },
+              { createdAt: anchor.createdAt, id: { gt: anchor.id } },
+            ],
+          },
+        ];
       }
     }
-    const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
-    params.push(limit + 1);
-    const { rows } = await this.pool.query(
-      `SELECT ${INVOICE_COLS} FROM invoices ${where} ORDER BY "createdAt", id LIMIT $${params.length}`,
-      params,
-    );
+    const rows = await this.prisma.billingInvoice.findMany({
+      where,
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: limit + 1,
+      select: INVOICE_SELECT,
+    });
     const hasMore = rows.length > limit;
     const data = hasMore ? rows.slice(0, limit) : rows;
     return {
       data,
-      meta: { nextCursor: hasMore && data.length > 0 ? (data[data.length - 1] as { id: string }).id : null, limit },
+      meta: { nextCursor: hasMore && data.length > 0 ? data[data.length - 1]!.id : null, limit },
     };
   }
 
@@ -249,11 +340,12 @@ export class BillingService {
    */
   async listInvoicePayments(invoiceId: string) {
     await this.getInvoice(invoiceId); // 404 sem PII se ausente
-    const { rows } = await this.pool.query(
-      `SELECT ${PAYMENT_COLS} FROM payments WHERE "invoiceId" = $1 ORDER BY "createdAt", id LIMIT 100`,
-      [invoiceId],
-    );
-    return rows;
+    return this.prisma.billingPayment.findMany({
+      where: { invoiceId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: 100,
+      select: PAYMENT_SELECT,
+    });
   }
 
   /**
@@ -265,52 +357,33 @@ export class BillingService {
     const current = await this.getInvoice(id);
     this.check('invoice', current.status, 'PENDING', { invoiceId: id });
     if (current.status === 'PENDING') return current; // replay idempotente
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      const { rows } = await client.query(
-        `UPDATE invoices SET status = 'PENDING', "updatedAt" = now() WHERE id = $1 RETURNING ${INVOICE_COLS}`,
-        [id],
-      );
-      await this.insertOutbox(client, 'Invoice', id, 'InvoiceEmitted', { invoiceId: id });
-      await client.query('COMMIT');
-      return rows[0];
-    } catch (e) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        /* noop */
-      }
-      throw e;
-    } finally {
-      client.release();
-    }
+    return this.prisma.$transaction(async (tx) => {
+      const row = await tx.billingInvoice.update({
+        where: { id },
+        data: { status: 'PENDING' },
+        select: INVOICE_SELECT,
+      });
+      await this.insertOutbox(tx, 'Invoice', id, 'InvoiceEmitted', { invoiceId: id });
+      return row;
+    });
   }
 
   async cancelInvoice(id: string, dto: CancelDto) {
     const current = await this.getInvoice(id);
     this.check('invoice', current.status, 'CANCELLED', { invoiceId: id });
     if (current.status === 'CANCELLED') return current; // replay idempotente
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      const { rows } = await client.query(
-        `UPDATE invoices SET status = 'CANCELLED', "updatedAt" = now() WHERE id = $1 RETURNING ${INVOICE_COLS}`,
-        [id],
-      );
-      await this.insertOutbox(client, 'Invoice', id, 'InvoiceCancelled', { invoiceId: id, reason: dto.reason });
-      await client.query('COMMIT');
-      return rows[0];
-    } catch (e) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        /* noop */
-      }
-      throw e;
-    } finally {
-      client.release();
-    }
+    return this.prisma.$transaction(async (tx) => {
+      const row = await tx.billingInvoice.update({
+        where: { id },
+        data: { status: 'CANCELLED' },
+        select: INVOICE_SELECT,
+      });
+      await this.insertOutbox(tx, 'Invoice', id, 'InvoiceCancelled', {
+        invoiceId: id,
+        reason: dto.reason,
+      });
+      return row;
+    });
   }
 
   // -- Checkout pós-pagamento real (Fase 8) -------------------------------
@@ -347,28 +420,30 @@ export class BillingService {
   }
 
   private async findCheckoutByOrder(orderId: string) {
-    const { rows } = await this.pool.query(
-      `SELECT ${INVOICE_COLS} FROM invoices WHERE "orderId" = $1`,
-      [orderId],
-    );
-    if (rows.length === 0) return null;
-    return this.toCheckoutSession(rows[0]);
+    const invoice = await this.prisma.billingInvoice.findUnique({
+      where: { orderId },
+      select: INVOICE_SELECT,
+    });
+    if (!invoice) return null;
+    return this.toCheckoutSession(invoice);
   }
 
-  private async toCheckoutSession(invoice: Record<string, unknown> & { id: string; status: string }) {
-    const { rows: payments } = await this.pool.query(
-      `SELECT ${PAYMENT_COLS} FROM payments WHERE "invoiceId" = $1 ORDER BY "createdAt", id LIMIT 10`,
-      [invoice.id],
-    );
-    const confirmed = (payments as Array<{ status: string }>).some((p) => p.status === 'CONFIRMED');
+  private async toCheckoutSession(invoice: InvoiceRow) {
+    const payments = await this.prisma.billingPayment.findMany({
+      where: { invoiceId: invoice.id },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: 10,
+      select: PAYMENT_SELECT,
+    });
+    const confirmed = payments.some((p) => p.status === 'CONFIRMED');
     return {
       orderId: invoice.orderId,
       invoiceId: invoice.id,
       invoiceNumber: invoice.number,
       amountCents: invoice.amountCents,
-      billingInterval: (invoice as Record<string, unknown>).billingInterval ?? null,
+      billingInterval: invoice.billingInterval ?? null,
       status: confirmed ? 'PAID' : invoice.status,
-      payments: (payments as Array<Record<string, unknown>>).map((p) => ({
+      payments: payments.map((p) => ({
         id: p.id,
         provider: p.provider,
         status: p.status,
@@ -387,12 +462,11 @@ export class BillingService {
     const payment = await this.getPayment(paymentId);
     if (!payment.invoiceId) throw new NotFoundException(`payment ${paymentId} sem fatura vinculada`);
     const invoice = await this.getInvoice(payment.invoiceId);
-    const { rows } = await this.pool.query(
-      `SELECT ${CUSTOMER_COLS} FROM customers WHERE id = $1`,
-      [payment.customerId],
-    );
-    if (rows.length === 0) throw new NotFoundException(`customer do payment ${paymentId} não encontrado`);
-    const customer = rows[0] as { userId: string };
+    const customer = await this.prisma.billingCustomer.findUnique({
+      where: { id: payment.customerId },
+      select: CUSTOMER_SELECT,
+    });
+    if (!customer) throw new NotFoundException(`customer do payment ${paymentId} não encontrado`);
     return {
       payment: {
         id: payment.id,
@@ -419,31 +493,34 @@ export class BillingService {
   async createSubscription(dto: CreateSubscriptionDto, idempotencyKey?: string) {
     const key = idempotencyKey ?? randomUUID();
     if (dto.billingInterval !== undefined) assertBillingInterval(dto.billingInterval, 'subscription');
-    const { rows } = await this.pool.query(
-      `SELECT ${SUBSCRIPTION_COLS} FROM subscriptions WHERE "idempotencyKey" = $1`,
-      [key],
-    );
-    if (rows.length > 0) return rows[0]; // replay
+    const existing = await this.prisma.billingSubscription.findUnique({
+      where: { idempotencyKey: key },
+      select: SUBSCRIPTION_SELECT,
+    });
+    if (existing) return existing; // replay
     try {
-      const { rows: inserted } = await this.pool.query(
-        `INSERT INTO subscriptions (id, "customerId", "asaasSubscriptionId", status, "planRef", "billingInterval",
-           "idempotencyKey", "currentPeriodStart", "currentPeriodEnd", "createdAt", "updatedAt")
-         VALUES ($1,$2,$3,'DRAFT',$4,$5,$6,$7,$8,now(),now())
-         RETURNING ${SUBSCRIPTION_COLS}`,
-        [
-          randomUUID(), dto.customerId, dto.asaasSubscriptionId ?? null, dto.planRef ?? null,
-          dto.billingInterval ?? null, key, dto.currentPeriodStart ?? null, dto.currentPeriodEnd ?? null,
-        ],
-      );
-      return inserted[0];
+      return await this.prisma.billingSubscription.create({
+        data: {
+          id: randomUUID(),
+          customerId: dto.customerId,
+          asaasSubscriptionId: dto.asaasSubscriptionId ?? null,
+          status: 'DRAFT',
+          planRef: dto.planRef ?? null,
+          billingInterval: dto.billingInterval ?? null,
+          idempotencyKey: key,
+          currentPeriodStart: dto.currentPeriodStart ? new Date(dto.currentPeriodStart) : null,
+          currentPeriodEnd: dto.currentPeriodEnd ? new Date(dto.currentPeriodEnd) : null,
+        },
+        select: SUBSCRIPTION_SELECT,
+      });
     } catch (e) {
       if (isUniqueViolation(e)) {
         // Race na chave (replay concorrente) ou asaasSubscriptionId duplicado.
-        const { rows: replay } = await this.pool.query(
-          `SELECT ${SUBSCRIPTION_COLS} FROM subscriptions WHERE "idempotencyKey" = $1`,
-          [key],
-        );
-        if (replay.length > 0) return replay[0];
+        const replay = await this.prisma.billingSubscription.findUnique({
+          where: { idempotencyKey: key },
+          select: SUBSCRIPTION_SELECT,
+        });
+        if (replay) return replay;
         throw new ConflictException('asaasSubscriptionId já vinculado a outra subscription');
       }
       throw e;
@@ -451,9 +528,12 @@ export class BillingService {
   }
 
   async getSubscription(id: string) {
-    const { rows } = await this.pool.query(`SELECT ${SUBSCRIPTION_COLS} FROM subscriptions WHERE id = $1`, [id]);
-    if (rows.length === 0) throw new NotFoundException(`subscription ${id} não encontrada`);
-    return rows[0];
+    const row = await this.prisma.billingSubscription.findUnique({
+      where: { id },
+      select: SUBSCRIPTION_SELECT,
+    });
+    if (!row) throw new NotFoundException(`subscription ${id} não encontrada`);
+    return row;
   }
 
   /**
@@ -461,12 +541,12 @@ export class BillingService {
    * Sem PII sensível (só o já mascarado em suporte). 404 sem vazar existência.
    */
   async getCustomer(userId: string) {
-    const { rows } = await this.pool.query(
-      `SELECT ${CUSTOMER_COLS} FROM customers WHERE "userId" = $1`,
-      [userId],
-    );
-    if (rows.length === 0) throw new NotFoundException(`customer ${userId} não encontrado`);
-    return rows[0];
+    const row = await this.prisma.billingCustomer.findUnique({
+      where: { userId },
+      select: CUSTOMER_SELECT,
+    });
+    if (!row) throw new NotFoundException(`customer ${userId} não encontrado`);
+    return row;
   }
 
   /**
@@ -481,11 +561,12 @@ export class BillingService {
     } catch {
       return [];
     }
-    const { rows } = await this.pool.query(
-      `SELECT ${INVOICE_COLS} FROM invoices WHERE "customerId" = $1 ORDER BY "createdAt" DESC LIMIT 100`,
-      [customer.id],
-    );
-    return rows;
+    return this.prisma.billingInvoice.findMany({
+      where: { customerId: customer.id },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      select: INVOICE_SELECT,
+    });
   }
 
   async listMySubscriptions(userId: string): Promise<unknown[]> {
@@ -495,11 +576,12 @@ export class BillingService {
     } catch {
       return [];
     }
-    const { rows } = await this.pool.query(
-      `SELECT ${SUBSCRIPTION_COLS} FROM subscriptions WHERE "customerId" = $1 ORDER BY "createdAt" DESC LIMIT 100`,
-      [customer.id],
-    );
-    return rows;
+    return this.prisma.billingSubscription.findMany({
+      where: { customerId: customer.id },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      select: SUBSCRIPTION_SELECT,
+    });
   }
 
   /**
@@ -512,46 +594,59 @@ export class BillingService {
     cursor?: string;
   }): Promise<{ data: unknown[]; meta: { nextCursor: string | null; limit: number } }> {
     const limit = Math.min(Math.max(filters.limit ?? 20, 1), 100);
-    const conds: string[] = [];
-    const params: unknown[] = [];
-    if (filters.status) {
-      params.push(filters.status);
-      conds.push(`subscriptions.status = $${params.length}`);
-    }
+    const where: Prisma.BillingSubscriptionWhereInput = {};
+    if (filters.status) where.status = filters.status;
     if (filters.cursor) {
-      const { rows: anchor } = await this.pool.query(
-        `SELECT "createdAt", id FROM subscriptions WHERE id = $1`,
-        [filters.cursor],
-      );
+      const anchor = await this.prisma.billingSubscription.findUnique({
+        where: { id: filters.cursor },
+        select: { createdAt: true, id: true },
+      });
       // Cursor desconhecido → ignora (começa do início; documentado).
-      if (anchor.length > 0) {
-        params.push(anchor[0].createdAt, filters.cursor);
-        conds.push(`((subscriptions."createdAt", subscriptions.id) > ($${params.length - 1}, $${params.length}))`);
+      if (anchor) {
+        where.AND = [
+          {
+            OR: [
+              { createdAt: { gt: anchor.createdAt } },
+              { createdAt: anchor.createdAt, id: { gt: anchor.id } },
+            ],
+          },
+        ];
       }
     }
-    const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
-    params.push(limit + 1);
-    // Enriquece com a fatura mais recente (valor + vencimento p/ telas admin).
-    // Colunas qualificadas (o JOIN traz `id`/`status` das duas tabelas).
-    const { rows } = await this.pool.query(
-      `SELECT subscriptions.id, subscriptions."customerId", subscriptions."asaasSubscriptionId",
-        subscriptions.status, subscriptions."planRef", subscriptions."idempotencyKey",
-        subscriptions."currentPeriodStart", subscriptions."currentPeriodEnd",
-        subscriptions."canceledAt", subscriptions."createdAt", subscriptions."updatedAt",
-        li."amountCents" AS "lastInvoiceAmountCents", li."dueDate" AS "lastInvoiceDueDate"
-       FROM subscriptions LEFT JOIN LATERAL (
-         SELECT "amountCents", "dueDate" FROM invoices
-         WHERE "subscriptionId" = subscriptions.id
-         ORDER BY "createdAt" DESC LIMIT 1
-       ) li ON true
-       ${where} ORDER BY subscriptions."createdAt", subscriptions.id LIMIT $${params.length}`,
-      params,
-    );
+    const rows = await this.prisma.billingSubscription.findMany({
+      where,
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: limit + 1,
+      // Enriquece com a fatura mais recente (valor + vencimento p/ telas admin)
+      // no lugar do LEFT JOIN LATERAL do SQL antigo.
+      select: {
+        id: true,
+        customerId: true,
+        asaasSubscriptionId: true,
+        status: true,
+        planRef: true,
+        idempotencyKey: true,
+        currentPeriodStart: true,
+        currentPeriodEnd: true,
+        canceledAt: true,
+        createdAt: true,
+        updatedAt: true,
+        invoices: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { amountCents: true, dueDate: true },
+        },
+      },
+    });
     const hasMore = rows.length > limit;
-    const data = hasMore ? rows.slice(0, limit) : rows;
+    const page = (hasMore ? rows.slice(0, limit) : rows).map(({ invoices, ...sub }) => ({
+      ...sub,
+      lastInvoiceAmountCents: invoices[0]?.amountCents ?? null,
+      lastInvoiceDueDate: invoices[0]?.dueDate ?? null,
+    }));
     return {
-      data,
-      meta: { nextCursor: hasMore && data.length > 0 ? (data[data.length - 1] as { id: string }).id : null, limit },
+      data: page,
+      meta: { nextCursor: hasMore && page.length > 0 ? page[page.length - 1]!.id : null, limit },
     };
   }
 
@@ -564,85 +659,83 @@ export class BillingService {
     const current = await this.getSubscription(id);
     this.check('subscription', current.status, 'ACTIVE', { subscriptionId: id });
     if (current.status === 'ACTIVE') return current;
-    const { rows } = await this.pool.query(
-      `UPDATE subscriptions SET status = 'ACTIVE', "updatedAt" = now() WHERE id = $1 RETURNING ${SUBSCRIPTION_COLS}`,
-      [id],
-    );
-    return rows[0];
+    return this.prisma.billingSubscription.update({
+      where: { id },
+      data: { status: 'ACTIVE' },
+      select: SUBSCRIPTION_SELECT,
+    });
   }
 
   async cancelSubscription(id: string, dto: CancelDto) {
     const current = await this.getSubscription(id);
     this.check('subscription', current.status, 'CANCELLED', { subscriptionId: id });
     if (current.status === 'CANCELLED') return current;
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      const { rows } = await client.query(
-        `UPDATE subscriptions SET status = 'CANCELLED', "canceledAt" = now(), "updatedAt" = now()
-         WHERE id = $1 RETURNING ${SUBSCRIPTION_COLS}`,
-        [id],
-      );
-      await this.insertOutbox(client, 'Subscription', id, 'SubscriptionCancelled', {
+    return this.prisma.$transaction(async (tx) => {
+      const row = await tx.billingSubscription.update({
+        where: { id },
+        data: { status: 'CANCELLED', canceledAt: new Date() },
+        select: SUBSCRIPTION_SELECT,
+      });
+      await this.insertOutbox(tx, 'Subscription', id, 'SubscriptionCancelled', {
         subscriptionId: id,
         reason: dto.reason,
       });
-      await client.query('COMMIT');
-      return rows[0];
-    } catch (e) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        /* noop */
-      }
-      throw e;
-    } finally {
-      client.release();
-    }
+      return row;
+    });
   }
 
   // -- Payment ----------------------------------------------------------
 
   /**
    * Registra pagamento do provider. Idempotente por
-   * UNIQUE(provider, externalId): `ON CONFLICT DO NOTHING` → replay
+   * UNIQUE(provider, externalId): conflito → replay
    * retorna a linha existente (PROJECT.md §5 — duplicate → 200, aqui:
    * retorna o existente sem duplicar nem reemitir outbox).
    */
   async registerPayment(dto: RegisterPaymentDto, idempotencyKey?: string) {
     const key = idempotencyKey ?? randomUUID();
     if (dto.invoiceId) await this.getInvoice(dto.invoiceId); // FK intra-DB válida (404 se ausente)
-    const { rows } = await this.pool.query(
-      `INSERT INTO payments (id, provider, "externalId", "customerId", "invoiceId",
-         "amountCents", method, status, "idempotencyKey", version, "createdAt", "updatedAt")
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'PENDING',$8,1,now(),now())
-       ON CONFLICT (provider, "externalId") DO NOTHING
-       RETURNING ${PAYMENT_COLS}`,
-      [
-        randomUUID(), dto.provider, dto.externalId, dto.customerId, dto.invoiceId ?? null,
-        dto.amountCents, dto.method ?? null, key,
-      ],
-    );
-    if (rows.length > 0) return rows[0];
-    // Conflito: replay — retorna o existente sem duplicar.
-    const { rows: existing } = await this.pool.query(
-      `SELECT ${PAYMENT_COLS} FROM payments WHERE provider = $1 AND "externalId" = $2`,
-      [dto.provider, dto.externalId],
-    );
-    if (existing.length > 0) return existing[0];
-    // Race rara na idempotencyKey com externalId distinto: replay pela chave.
-    const { rows: byKey } = await this.pool.query(
-      `SELECT ${PAYMENT_COLS} FROM payments WHERE "idempotencyKey" = $1`,
-      [key],
-    );
-    if (byKey.length > 0) return byKey[0];
-    throw new ConflictException('pagamento não pôde ser registrado; tente novamente');
+    try {
+      return await this.prisma.billingPayment.create({
+        data: {
+          id: randomUUID(),
+          provider: dto.provider,
+          externalId: dto.externalId,
+          customerId: dto.customerId,
+          invoiceId: dto.invoiceId ?? null,
+          amountCents: dto.amountCents,
+          method: dto.method ?? null,
+          status: 'PENDING',
+          idempotencyKey: key,
+          version: 1,
+        },
+        select: PAYMENT_SELECT,
+      });
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e;
+      // Conflito: replay — retorna o existente sem duplicar.
+      const existing = await this.prisma.billingPayment.findUnique({
+        where: { provider_externalId: { provider: dto.provider, externalId: dto.externalId } },
+        select: PAYMENT_SELECT,
+      });
+      if (existing) return existing;
+      // Race rara na idempotencyKey com externalId distinto: replay pela chave.
+      const byKey = await this.prisma.billingPayment.findUnique({
+        where: { idempotencyKey: key },
+        select: PAYMENT_SELECT,
+      });
+      if (byKey) return byKey;
+      throw new ConflictException('pagamento não pôde ser registrado; tente novamente');
+    }
   }
 
   async getPayment(id: string) {
-    const { rows } = await this.pool.query(`SELECT ${PAYMENT_COLS} FROM payments WHERE id = $1`, [id]);
-    if (rows.length === 0) throw new NotFoundException(`payment ${id} não encontrado`);
-    return rows[0];
+    const row = await this.prisma.billingPayment.findUnique({
+      where: { id },
+      select: PAYMENT_SELECT,
+    });
+    if (!row) throw new NotFoundException(`payment ${id} não encontrado`);
+    return row;
   }
 
   /**
@@ -655,13 +748,11 @@ export class BillingService {
    *
    * Guarda de concorrência: `getPayment()` + `check()` rodam FORA da txn,
    * então dois webhooks duplicados do provedor podem passar nos dois
-   * juntos. O `AND status <> 'CONFIRMED'` no WHERE é o backstop atômico —
-   * o perdedor casa 0 linhas, volta via ROLLBACK e devolve o estado atual
+   * juntos. O `status <> 'CONFIRMED'` no WHERE é o backstop atômico — o
+   * perdedor casa 0 linhas, sai sem escrever e devolve o estado atual
    * (replay idempotente, não erro). O outbox usa eventId determinístico
-   * (`paymentConfirmedEventId(payment.id)`) + `ON CONFLICT DO NOTHING`,
-   * então `UNIQUE outbox_events_eventId_key` vira backstop real do
-   * `UNIQUE(eventId)` — nunca 2 linhas de
-   * `billing.payment.confirmed.v1` para o mesmo pagamento.
+   * (`paymentConfirmedEventId(payment.id)`) + UNIQUE(eventId), então nunca
+   * há 2 linhas de `billing.payment.confirmed.v1` para o mesmo pagamento.
    */
   async confirmPayment(id: string, dto: ConfirmPaymentDto) {
     const current = await this.getPayment(id);
@@ -692,40 +783,41 @@ export class BillingService {
       );
       return current;
     }
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
+    const result = await this.prisma.$transaction(async (tx) => {
       // Guarda de status no WHERE: o pagamento só é confirmado se ainda não
-      // estiver CONFIRMED no momento do lock (EvalPlanQual do PG garante o
-      // re-check após o lock da transação concorrente).
-      const { rows } = await client.query(
-        `UPDATE payments SET status = 'CONFIRMED', "paidAt" = $2, version = $3,
-           "occurredAt" = COALESCE($4, "occurredAt"), "updatedAt" = now()
-         WHERE id = $1 AND status <> 'CONFIRMED' RETURNING ${PAYMENT_COLS}`,
-        [id, dto.paidAt, dto.version ?? current.version + 1, dto.occurredAt ?? null],
-      );
-      if (rows.length === 0) {
+      // estiver CONFIRMED no momento da escrita (backstop atômico).
+      const updated = await tx.billingPayment.updateMany({
+        where: { id, status: { not: 'CONFIRMED' } },
+        data: {
+          status: 'CONFIRMED',
+          paidAt: new Date(dto.paidAt),
+          version: dto.version ?? current.version + 1,
+          ...(dto.occurredAt ? { occurredAt: new Date(dto.occurredAt) } : {}),
+        },
+      });
+      if (updated.count === 0) {
         // Perdedor da race (webhook duplicado): replay idempotente, sem
         // segunda linha `billing.payment.confirmed.v1` no outbox e sem 500.
-        await client.query('ROLLBACK');
-        return this.getPayment(id);
+        return null;
       }
-      const payment = rows[0];
-      let invoice = null;
+      const payment = await tx.billingPayment.findUniqueOrThrow({
+        where: { id },
+        select: PAYMENT_SELECT,
+      });
+      let invoice: InvoiceRow | null = null;
       if (payment.invoiceId) {
-        const { rows: invRows } = await client.query(
-          `SELECT ${INVOICE_COLS} FROM invoices WHERE id = $1`,
-          [payment.invoiceId],
-        );
-        if (invRows.length > 0 && (invRows[0].status === 'PENDING' || invRows[0].status === 'OVERDUE')) {
-          const { rows: paid } = await client.query(
-            `UPDATE invoices SET status = 'PAID', "paidAt" = $2, "updatedAt" = now()
-             WHERE id = $1 RETURNING ${INVOICE_COLS}`,
-            [payment.invoiceId, dto.paidAt],
-          );
-          invoice = paid[0];
-        } else if (invRows.length > 0) {
-          invoice = invRows[0];
+        const inv = await tx.billingInvoice.findUnique({
+          where: { id: payment.invoiceId },
+          select: INVOICE_SELECT,
+        });
+        if (inv && (inv.status === 'PENDING' || inv.status === 'OVERDUE')) {
+          invoice = await tx.billingInvoice.update({
+            where: { id: inv.id },
+            data: { status: 'PAID', paidAt: new Date(dto.paidAt) },
+            select: INVOICE_SELECT,
+          });
+        } else if (inv) {
+          invoice = inv;
         }
       }
       // `type` do outbox = tópico canônico da fila (fonte única:
@@ -735,7 +827,7 @@ export class BillingService {
       const outboxType = outboxTypeForPaymentStatus('CONFIRMED');
       if (!outboxType) throw new Error('CONFIRMED sem tópico de outbox');
       await this.insertOutbox(
-        client,
+        tx,
         'Payment',
         id,
         outboxType,
@@ -755,18 +847,10 @@ export class BillingService {
         // (provider, id).
         paymentConfirmedEventId(payment.id),
       );
-      await client.query('COMMIT');
       return { payment, invoice };
-    } catch (e) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        /* noop */
-      }
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
+    if (!result) return this.getPayment(id);
+    return result;
   }
 
   // -- Refund -----------------------------------------------------------
@@ -788,63 +872,64 @@ export class BillingService {
       throw new UnprocessableEntityException('reembolso exige pagamento CONFIRMED');
     }
     const key = idempotencyKey ?? randomUUID();
-    const { rows } = await this.pool.query(
-      `SELECT ${REFUND_COLS} FROM refunds WHERE "idempotencyKey" = $1`,
-      [key],
-    );
-    if (rows.length > 0) return rows[0]; // replay
-    const client = await this.pool.connect();
+    const existing = await this.prisma.billingRefund.findUnique({
+      where: { idempotencyKey: key },
+      select: REFUND_SELECT,
+    });
+    if (existing) return existing; // replay
     try {
-      await client.query('BEGIN');
-      const { rows: inserted } = await client.query(
-        `INSERT INTO refunds (id, "paymentId", provider, "externalId", "amountCents",
-           status, "idempotencyKey", reason, "createdAt", "updatedAt")
-         VALUES ($1,$2,$3,$4,$5,'REQUESTED',$6,$7,now(),now())
-         RETURNING ${REFUND_COLS}`,
-        [randomUUID(), paymentId, payment.provider, dto.externalId ?? null, dto.amountCents, key, dto.reason ?? null],
-      );
-      await this.insertOutbox(client, 'Refund', inserted[0].id, 'RefundRequested', {
-        refundId: inserted[0].id,
-        paymentId,
-        amountCents: dto.amountCents,
-        reason: dto.reason ?? null,
+      return await this.prisma.$transaction(async (tx) => {
+        const refund = await tx.billingRefund.create({
+          data: {
+            id: randomUUID(),
+            paymentId,
+            provider: payment.provider,
+            externalId: dto.externalId ?? null,
+            amountCents: dto.amountCents,
+            status: 'REQUESTED',
+            idempotencyKey: key,
+            reason: dto.reason ?? null,
+          },
+          select: REFUND_SELECT,
+        });
+        await this.insertOutbox(tx, 'Refund', refund.id, 'RefundRequested', {
+          refundId: refund.id,
+          paymentId,
+          amountCents: dto.amountCents,
+          reason: dto.reason ?? null,
+        });
+        return refund;
       });
-      await client.query('COMMIT');
-      return inserted[0];
     } catch (e) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        /* noop */
-      }
       if (isUniqueViolation(e)) {
-        const { rows: replay } = await this.pool.query(
-          `SELECT ${REFUND_COLS} FROM refunds WHERE "idempotencyKey" = $1`,
-          [key],
-        );
-        if (replay.length > 0) return replay[0];
+        const replay = await this.prisma.billingRefund.findUnique({
+          where: { idempotencyKey: key },
+          select: REFUND_SELECT,
+        });
+        if (replay) return replay;
         throw new ConflictException('externalId de reembolso já utilizado');
       }
       throw e;
-    } finally {
-      client.release();
     }
   }
 
   async getRefund(id: string) {
-    const { rows } = await this.pool.query(`SELECT ${REFUND_COLS} FROM refunds WHERE id = $1`, [id]);
-    if (rows.length === 0) throw new NotFoundException(`refund ${id} não encontrado`);
-    return rows[0];
+    const row = await this.prisma.billingRefund.findUnique({
+      where: { id },
+      select: REFUND_SELECT,
+    });
+    if (!row) throw new NotFoundException(`refund ${id} não encontrado`);
+    return row;
   }
 
   /**
-   * `eventId` explícito = fato de negócio determinístico: habilita
-   * `ON CONFLICT ("eventId") DO NOTHING`, então `UNIQUE outbox_events_eventId_key`
-   * passa a ser backstop real em vez de decorativo (com `randomUUID()` nunca
-   * colide). Sem o param, mantém o comportamento anterior (UUID + falha dura).
+   * `eventId` explícito = fato de negócio determinístico: o UNIQUE(eventId)
+   * do banco é o backstop (conflito ignorado, como o antigo
+   * `ON CONFLICT ("eventId") DO NOTHING`). Sem o param, mantém o
+   * comportamento anterior (UUID + falha dura).
    */
   private async insertOutbox(
-    client: PoolClient,
+    tx: Prisma.TransactionClient,
     aggregate: string,
     aggregateId: string,
     type: string,
@@ -852,11 +937,20 @@ export class BillingService {
     eventId?: string,
   ): Promise<string> {
     const eid = eventId ?? randomUUID();
-    await client.query(
-      `INSERT INTO outbox_events (id, "eventId", aggregate, "aggregateId", type, payload, "occurredAt", published, "createdAt")
-       VALUES ($1,$2,$3,$4,$5,$6,now(),false,now())${eventId ? ' ON CONFLICT ("eventId") DO NOTHING' : ''}`,
-      [randomUUID(), eid, aggregate, aggregateId, type, JSON.stringify(payload)],
-    );
+    try {
+      await tx.billingOutboxEvent.create({
+        data: {
+          id: randomUUID(),
+          eventId: eid,
+          aggregate,
+          aggregateId,
+          type,
+          payload: payload as Prisma.InputJsonValue,
+        },
+      });
+    } catch (e) {
+      if (!eventId || !isUniqueViolation(e)) throw e;
+    }
     return eid;
   }
 }

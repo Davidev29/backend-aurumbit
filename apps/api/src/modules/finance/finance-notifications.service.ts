@@ -1,6 +1,7 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import { FINANCE_POOL } from './finance-pool.provider';
+import { PrismaService } from '../../common/prisma/prisma.service';
 
 // Notificações in-system do financeiro (sino do terminal administrativo).
 // Idempotência (PROJECT.md §5): `UNIQUE(eventId)` — replay do mesmo evento
@@ -22,21 +23,31 @@ export interface FinanceNotification {
   createdAt: unknown;
 }
 
-const NOTIF_COLS = `id, "orgId", "eventId", kind, title, body, severity, "read", "createdAt"`;
+const NOTIF_SELECT = {
+  id: true,
+  orgId: true,
+  eventId: true,
+  kind: true,
+  title: true,
+  body: true,
+  severity: true,
+  read: true,
+  createdAt: true,
+} satisfies Prisma.FinanceFinanceNotificationSelect;
 
-interface PoolLike {
-  query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }>;
+function isUniqueViolation(e: unknown): boolean {
+  return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
 }
 
 @Injectable()
 export class FinanceNotificationsService {
   private readonly logger = new Logger(FinanceNotificationsService.name);
 
-  constructor(@Inject(FINANCE_POOL) private readonly pool: PoolLike) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   /**
    * Registra a notificação. Idempotente por eventId:
-   * `ON CONFLICT(eventId) DO NOTHING` → replay retorna a existente.
+   * conflito de UNIQUE(eventId) → replay retorna a existente.
    */
   async notify(input: {
     orgId: string;
@@ -47,19 +58,28 @@ export class FinanceNotificationsService {
     severity?: FinanceNotificationSeverity;
   }): Promise<FinanceNotification> {
     const eventId = input.eventId ?? randomUUID();
-    const { rows } = await this.pool.query(
-      `INSERT INTO finance_notifications (id, "orgId", "eventId", kind, title, body, severity, "read", "createdAt")
-       VALUES ($1,$2,$3,$4,$5,$6,$7,false,now())
-       ON CONFLICT ("eventId") DO NOTHING
-       RETURNING ${NOTIF_COLS}`,
-      [randomUUID(), input.orgId, eventId, input.kind, input.title, input.body, input.severity ?? 'INFO'],
-    );
-    if (rows.length > 0) return rows[0] as unknown as FinanceNotification;
-    const { rows: existing } = await this.pool.query(
-      `SELECT ${NOTIF_COLS} FROM finance_notifications WHERE "eventId" = $1 AND "orgId" = $2`,
-      [eventId, input.orgId],
-    );
-    return existing[0] as unknown as FinanceNotification;
+    try {
+      const row = await this.prisma.financeFinanceNotification.create({
+        data: {
+          id: randomUUID(),
+          orgId: input.orgId,
+          eventId,
+          kind: input.kind,
+          title: input.title,
+          body: input.body,
+          severity: input.severity ?? 'INFO',
+        },
+        select: NOTIF_SELECT,
+      });
+      return row as unknown as FinanceNotification;
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e;
+    }
+    const existing = await this.prisma.financeFinanceNotification.findFirst({
+      where: { eventId, orgId: input.orgId },
+      select: NOTIF_SELECT,
+    });
+    return existing as unknown as FinanceNotification;
   }
 
   async list(orgId: string, opts: { unreadOnly?: boolean; limit?: number } = {}): Promise<{
@@ -67,33 +87,30 @@ export class FinanceNotificationsService {
     unread: number;
   }> {
     const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
-    const { rows } = await this.pool.query(
-      `SELECT ${NOTIF_COLS} FROM finance_notifications WHERE "orgId" = $1` +
-        (opts.unreadOnly ? ` AND "read" = false` : ``) +
-        ` ORDER BY "createdAt" DESC, id DESC LIMIT ${limit}`,
-      [orgId],
-    );
-    const { rows: countRows } = await this.pool.query(
-      `SELECT COUNT(*)::int AS unread FROM finance_notifications WHERE "orgId" = $1 AND "read" = false`,
-      [orgId],
-    );
-    return {
-      data: rows as unknown as FinanceNotification[],
-      unread: Number((countRows[0] as { unread?: number })?.unread ?? 0),
-    };
+    const [rows, unread] = await Promise.all([
+      this.prisma.financeFinanceNotification.findMany({
+        where: { orgId, ...(opts.unreadOnly ? { read: false } : {}) },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: limit,
+        select: NOTIF_SELECT,
+      }),
+      this.prisma.financeFinanceNotification.count({ where: { orgId, read: false } }),
+    ]);
+    return { data: rows as unknown as FinanceNotification[], unread };
   }
 
   /** Marca como lida (idempotente: já lida → retorna a linha). */
   async markRead(orgId: string, id: string): Promise<FinanceNotification | null> {
-    const { rows } = await this.pool.query(
-      `UPDATE finance_notifications SET "read" = true WHERE id = $1 AND "orgId" = $2 RETURNING ${NOTIF_COLS}`,
-      [id, orgId],
-    );
-    if (rows.length > 0) return rows[0] as unknown as FinanceNotification;
-    const { rows: existing } = await this.pool.query(
-      `SELECT ${NOTIF_COLS} FROM finance_notifications WHERE id = $1 AND "orgId" = $2`,
-      [id, orgId],
-    );
-    return (existing[0] as unknown as FinanceNotification) ?? null;
+    const row = await this.prisma.$transaction(async (tx) => {
+      await tx.financeFinanceNotification.updateMany({
+        where: { id, orgId },
+        data: { read: true },
+      });
+      return tx.financeFinanceNotification.findFirst({
+        where: { id, orgId },
+        select: NOTIF_SELECT,
+      });
+    });
+    return (row as unknown as FinanceNotification) ?? null;
   }
 }

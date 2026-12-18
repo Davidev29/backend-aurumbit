@@ -7,14 +7,13 @@ import {
   ProductImagesController,
 } from './product-images.controller';
 import { ProductImagesService } from './product-images.service';
-import { PRODUCTS_POOL, createProductsPool } from './products-pool.provider';
 import { ProductsController } from './products.controller';
 import { ProductsService } from './products.service';
 
 // Fase 2 — Products base. Escrita admin via RBAC real (RolesGuard + @Roles('STAFF_ADMIN') + MFA).
-// Pool PG próprio (DATABASE_URL_PRODUCTS); sem acesso a outros domínios.
+// Persistência: PrismaService/SQLite (schema único); sem pool próprio.
 // Galeria em disco: bytes em PRODUCT_IMAGES_DIR (fora do repo), metadados
-// em `product_images` (db push; baseline de migrations TBD).
+// em `ProductsProductImage`.
 @Module({
   controllers: [
     ProductsController,
@@ -23,13 +22,6 @@ import { ProductsService } from './products.service';
     PlansController,
     FeaturesController,
   ],
-  providers: [
-    { provide: PRODUCTS_POOL, useFactory: createProductsPool },
-    ProductsService,
-    ProductImagesService,
-    PlansService,
-    FeaturesService,
-  ],
-  exports: [PRODUCTS_POOL],
+  providers: [ProductsService, ProductImagesService, PlansService, FeaturesService],
 })
 export class ProductsModule {}

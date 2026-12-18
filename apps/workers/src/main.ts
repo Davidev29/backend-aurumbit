@@ -34,7 +34,9 @@ import {
 } from './queues/finance.automation';
 import { runReconTick } from './queues/billing.recon';
 import { PAYMENT_CONFIRMED_TOPIC, fanOutPaymentConfirmed } from './queues/comms.fanout';
-import { OUTBOX_RELAY_DOMAINS, runOutboxRelayTick } from './queues/outbox.relay';
+import { OUTBOX_RELAY_MODELS, prismaOutboxStore, runOutboxRelayTick } from './queues/outbox.relay';
+
+import { PrismaClient } from '@prisma/client';
 
 dotenv.config();
 
@@ -402,23 +404,22 @@ async function main(): Promise<void> {
   }, PROJECTION_INVALIDATION_MS);
   projectionTimer.unref?.();
 
-  // Relay Outbox por domínio (billing + existentes): ticker que drena
-  // `outbox_events` (claim 100 FOR UPDATE SKIP LOCKED, jobId=eventId, marca
-  // published). TODO: injetar Pool PG por domínio (DATABASE_URL_*) — hoje o
-  // tick roda vazio para não publicar fantasma; ver RUNBOOK billing §5.
-  // Purge 30d: TODO job agendado (nunca ad-hoc).
+  // Relay Outbox por domínio: ticker que drena as outboxes do schema único →
+  // fila SQLite (`jobId = eventId`, marca published). Purge 30d fica com a
+  // retenção (`retention.outbox-purge`), nunca ad-hoc.
+  const prisma = new PrismaClient();
+  const relayQueue = {
+    add: async (_type: string, relayEnvelope: Record<string, unknown>, opts: { jobId: string }) =>
+      sendJob('aurum-bit-events', relayEnvelope, { jobId: opts.jobId }),
+  };
+  const relayDomains = OUTBOX_RELAY_MODELS.map((model) => ({
+    domain: model,
+    store: prismaOutboxStore(prisma, model),
+    queue: relayQueue,
+  }));
   const relayTick = async (): Promise<void> => {
-    const out = await runOutboxRelayTick(
-      OUTBOX_RELAY_DOMAINS.map((domain) => ({
-        domain,
-        db: { query: async () => ({ rowCount: 0, rows: [] }) },
-        queue: {
-          add: async (_type: string, relayEnvelope: Record<string, unknown>, opts: { jobId: string }) =>
-            sendJob('aurum-bit-events', relayEnvelope, { jobId: opts.jobId }),
-        },
-      })),
-    );
-    logger.debug({ ...out }, 'outbox.relay tick (TODO: pools reais por domínio)');
+    const out = await runOutboxRelayTick(relayDomains);
+    if (out.published > 0 || out.failedEventIds) logger.info({ ...out }, 'outbox.relay tick');
   };
   const relayTimer = setInterval(() => {
     void relayTick().catch((err) => logger.error({ err }, 'outbox.relay tick falhou'));
@@ -452,6 +453,7 @@ async function main(): Promise<void> {
     clearInterval(relayTimer);
     clearInterval(projectionTimer);
     await stopQueue();
+    await prisma.$disconnect();
     process.exit(0);
   };
   process.on('SIGTERM', () => void shutdown('SIGTERM'));

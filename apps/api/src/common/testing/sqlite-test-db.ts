@@ -23,7 +23,35 @@ export function findRepoRoot(start: string = process.cwd()): string {
   throw new Error('raiz do monorepo não encontrada (pnpm-workspace.yaml)');
 }
 
-/** Aplica prisma/sqlite/migrations/* em ordem (DDL simples separado por `;`). */
+/**
+ * Divide o SQL de uma migration em statements. Diferente de um split por `;`:
+ * um `CREATE TRIGGER ... BEGIN ... END;` tem `;` internos e precisa ir inteiro.
+ */
+export function splitSqlStatements(sql: string): string[] {
+  const lines = sql.split(/\r?\n/).filter((l) => !l.trim().startsWith('--'));
+  const out: string[] = [];
+  let cur: string[] = [];
+  let inTrigger = false;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    cur.push(line);
+    if (/^\s*CREATE\s+TRIGGER\b/i.test(line)) inTrigger = true;
+    if (inTrigger && /^\s*END\s*;?\s*$/i.test(line)) {
+      out.push(cur.join('\n'));
+      cur = [];
+      inTrigger = false;
+      continue;
+    }
+    if (!inTrigger && /;\s*$/.test(line)) {
+      out.push(cur.join('\n'));
+      cur = [];
+    }
+  }
+  if (cur.length > 0) out.push(cur.join('\n'));
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
+/** Aplica prisma/sqlite/migrations/* em ordem. */
 export async function applySqliteMigrations(prisma: PrismaService): Promise<void> {
   const migrationsDir = path.join(findRepoRoot(), 'prisma', 'sqlite', 'migrations');
   const dirs = fs
@@ -33,11 +61,7 @@ export async function applySqliteMigrations(prisma: PrismaService): Promise<void
     .sort();
   for (const dir of dirs) {
     const sql = fs.readFileSync(path.join(migrationsDir, dir, 'migration.sql'), 'utf8');
-    const cleaned = sql
-      .split(/\r?\n/)
-      .filter((line) => !line.trim().startsWith('--'))
-      .join('\n');
-    for (const stmt of cleaned.split(';').map((s) => s.trim()).filter(Boolean)) {
+    for (const stmt of splitSqlStatements(sql)) {
       await prisma.$executeRawUnsafe(stmt);
     }
   }

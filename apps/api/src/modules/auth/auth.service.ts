@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { IAuthRepository, IdentityRow } from './auth.repository';
 import { AuthError, ConsentInput, IDENTITY_STATUS, LoginMfaChallenge, LoginResult, OUTBOX_TYPES } from './auth.types';
-import { emitSecurityEvent, getSecurityEventPool } from '../audit/security-events';
+import { emitSecurityEvent, getSecurityEventSink } from '../audit/security-events';
 import {
   decryptSecret,
   deriveEncKey,
@@ -155,7 +155,7 @@ export class AuthService {
           // cai no erro controlado abaixo
         }
       }
-      void emitSecurityEvent(getSecurityEventPool(), {
+      void emitSecurityEvent(getSecurityEventSink(), {
         type: 'MFA_FAILED',
         actorId: identityId,
         entity: 'credentials',
@@ -294,7 +294,7 @@ export class AuthService {
       const after = await this.failAttempt(identity.id);
       // E7 (Fase 9): trilha de segurança best-effort (fire-and-forget —
       // nunca muda a decisão/anti-enumeração do login).
-      void emitSecurityEvent(getSecurityEventPool(), {
+      void emitSecurityEvent(getSecurityEventSink(), {
         type: 'LOGIN_FAILED',
         actorId: identity.id,
         entity: 'user_identity',
@@ -365,7 +365,7 @@ export class AuthService {
     await this.repo.updateRefreshToken(rec.id, { status: 'REUSED' }).catch(() => undefined);
     await this.revokeFamily(rec.familyId, 'REUSE_DETECTED', rec.familyId);
     // E7 (Fase 9): reuso detectado — trilha best-effort (decisão inalterada).
-    void emitSecurityEvent(getSecurityEventPool(), {
+    void emitSecurityEvent(getSecurityEventSink(), {
       type: 'TOKEN_ROTATED',
       actorId: actorId ?? undefined,
       entity: 'auth_session_family',
@@ -425,7 +425,7 @@ export class AuthService {
       return this.denyReuse(fresh, session.identityId);
     }
     // E7 (Fase 9): rotação legítima — trilha best-effort (decisão inalterada).
-    void emitSecurityEvent(getSecurityEventPool(), {
+    void emitSecurityEvent(getSecurityEventSink(), {
       type: 'TOKEN_ROTATED',
       actorId: session.identityId,
       entity: 'auth_session_family',
@@ -570,7 +570,7 @@ export class AuthService {
     const secret = this.decryptMfaSecret(cred.mfaSecretEnc, identityId);
     if (!verifyTotp(secret, code, atMs ?? +this.now())) {
       // E7 (Fase 9): falha de verificação do enroll — trilha best-effort.
-      void emitSecurityEvent(getSecurityEventPool(), {
+      void emitSecurityEvent(getSecurityEventSink(), {
         type: 'MFA_FAILED',
         actorId: identityId,
         entity: 'user_identity',
@@ -600,7 +600,7 @@ export class AuthService {
     if (!verifyTotp(secret, code, atMs ?? +this.now())) {
       await this.failAttempt(sub);
       // E7 (Fase 9): falha de MFA no login — trilha best-effort (decisão inalterada).
-      void emitSecurityEvent(getSecurityEventPool(), {
+      void emitSecurityEvent(getSecurityEventSink(), {
         type: 'MFA_FAILED',
         actorId: sub,
         entity: 'user_identity',

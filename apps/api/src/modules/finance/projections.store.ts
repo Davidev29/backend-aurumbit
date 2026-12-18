@@ -6,20 +6,15 @@
  * Invalidação: remove snapshots cujo período sobrepõe o intervalo
  * (usada pelo recompute e pelo evento FinanceTransactionPosted).
  *
- * Persistência: `createSnapshotStore()` usa Postgres
- * (DATABASE_URL_FINANCE) quando configurado, senão in-memory.
- * A tabela `projection_snapshots` é criada com IF NOT EXISTS pelo
- * adaptador — decisão p/ não conflitar com o workstream dono do
- * finance core / schema Prisma: TODO(core) absorver no
- * `prisma/finance/schema.prisma` como model ProjectionSnapshot.
+ * Persistência: `PrismaProjectionSnapshotStore` (PrismaService/SQLite,
+ * model `FinanceProjectionSnapshot`). `InMemoryProjectionStore` segue
+ * para testes e para o caminho hermético.
  *
- * O DDL do adaptador espelha o do schema Prisma de propósito: PK `id`
- * + UNIQUE (scope, ref_date, premises_hash). NÃO recrie UNIQUE(scope):
- * o core guarda UM snapshot por PERÍODO (mesmo scope, refDates
- * diferentes) e o índice global de `scope` — que vivia até a migration
- * 20261017000000 — fazia o 2º período do mesmo scope estourar PG 23505
- * → HTTP 500 no GET. O marcador do sync (namespace `global | org:<id>`)
- * arbitra pela PK `id` (id determinístico), logo segue íntegro.
+ * NÃO recrie UNIQUE(scope): o core guarda UM snapshot por PERÍODO
+ * (mesmo scope, refDates diferentes); o único índice válido é o composto
+ * (scope, refDate, premisesHash). O marcador do sync (namespace
+ * `global | org:<id>`) arbitra pela PK `id` (id determinístico), logo
+ * segue íntegro.
  *
  * Jobs (polling do 202): registro em memória por instância; em
  * produção multi-instância o estado canônico é o job da fila
@@ -28,6 +23,8 @@
 
 import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../common/prisma/prisma.service';
 import type { ProjectionSnapshot } from './projections.compute';
 
 export interface StoredSnapshot extends ProjectionSnapshot {
@@ -65,10 +62,9 @@ function keyOf(scope: string, refDate: string, premisesHash: string): string {
  * `id` determinístico da linha (mesmos 3 inputs → mesmo id), para o
  * INSERT continuar idempotente em retry/recompute concorrente.
  *
- * O banco migrado pelo Prisma (`prisma/finance/schema.prisma` +
- * `0001_baseline`) tem `id TEXT NOT NULL` como PK com `@default(cuid())`
- * — default *client-side*, sem DEFAULT no Postgres — então o INSERT
- * precisa fornecer o valor, senão viola NOT NULL (HTTP 500).
+ * O model `FinanceProjectionSnapshot` tem `id TEXT NOT NULL` como PK com
+ * `@default(cuid())` — default *client-side* do Prisma, sem DEFAULT no
+ * banco — então o INSERT precisa fornecer o valor, senão viola NOT NULL.
  */
 export function snapshotIdOf(scope: string, refDate: string, premisesHash: string): string {
   return createHash('sha256').update(keyOf(scope, refDate, premisesHash)).digest('hex');
@@ -109,97 +105,69 @@ export class InMemoryProjectionStore implements ProjectionSnapshotStore {
 }
 
 /**
- * Adaptador Postgres (lazy `pg`, sem conexão ansiosa — seguro no
- * boot/build sem banco, mesmo padrão dos pools de billing).
+ * Adaptador Prisma (SQLite) do store: a tabela é o model
+ * `FinanceProjectionSnapshot` do schema único — nada de DDL em runtime.
  */
-export class PgProjectionSnapshotStore implements ProjectionSnapshotStore {
-  private pool: import('pg').Pool | null = null;
-  private ensured = false;
-
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  private connect(): import('pg').Pool {
-    if (!this.pool) {
-      const { Pool } = require('pg') as typeof import('pg');
-      this.pool = new Pool({
-        connectionString: process.env.DATABASE_URL_FINANCE,
-        max: 5,
-        idleTimeoutMillis: 30_000,
-        connectionTimeoutMillis: 5_000,
-      });
-    }
-    return this.pool;
-  }
-
-  private async ensure(): Promise<void> {
-    if (this.ensured) return;
-    await this.connect().query(
-      `CREATE TABLE IF NOT EXISTS projection_snapshots (
-        id TEXT NOT NULL,
-        scope TEXT NOT NULL,
-        ref_date TEXT NOT NULL,
-        premises_hash TEXT NOT NULL,
-        tz TEXT NOT NULL DEFAULT 'America/Sao_Paulo',
-        period_start TIMESTAMPTZ NOT NULL,
-        period_end TIMESTAMPTZ NOT NULL,
-        payload JSONB NOT NULL,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        PRIMARY KEY (id)
-      );
-       CREATE UNIQUE INDEX IF NOT EXISTS projection_snapshots_scope_ref_date_premises_hash_key
-         ON projection_snapshots (scope, ref_date, premises_hash);
-       CREATE INDEX IF NOT EXISTS projection_snapshots_period_idx
-         ON projection_snapshots (period_start, period_end);`,
-    );
-    this.ensured = true;
-  }
+export class PrismaProjectionSnapshotStore implements ProjectionSnapshotStore {
+  constructor(private readonly prisma: PrismaService) {}
 
   async find(scope: string, refDate: string, premisesHash: string): Promise<StoredSnapshot | null> {
-    await this.ensure();
-    const { rows } = await this.connect().query(
-      `SELECT payload, updated_at AS "storedAt" FROM projection_snapshots
-        WHERE scope = $1 AND ref_date = $2 AND premises_hash = $3`,
-      [scope, refDate, premisesHash],
-    );
-    if (rows.length === 0) return null;
-    const payload = typeof rows[0].payload === 'string' ? JSON.parse(rows[0].payload) : rows[0].payload;
-    return { ...(payload as ProjectionSnapshot), storedAt: new Date(rows[0].storedAt).toISOString() };
+    const row = await this.prisma.financeProjectionSnapshot.findUnique({
+      where: { scope_refDate_premisesHash: { scope, refDate, premisesHash } },
+      select: { payload: true, storedAt: true, updatedAt: true },
+    });
+    if (!row) return null;
+    const payload = row.payload as unknown as ProjectionSnapshot;
+    const storedAt = row.storedAt ?? row.updatedAt ?? new Date(0);
+    return { ...payload, storedAt: storedAt.toISOString() };
   }
 
   async upsert(snap: ProjectionSnapshot): Promise<StoredSnapshot> {
-    await this.ensure();
-    await this.connect().query(
-      `INSERT INTO projection_snapshots (id, scope, ref_date, premises_hash, tz, period_start, period_end, payload, updated_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now())
-        ON CONFLICT (scope, ref_date, premises_hash) DO UPDATE SET
-          payload = EXCLUDED.payload, updated_at = now()`,
-      [
-        snapshotIdOf(snap.scope, snap.refDate, snap.premisesHash),
-        snap.scope,
-        snap.refDate,
-        snap.premisesHash,
-        snap.tz,
-        snap.period.start,
-        snap.period.end,
-        JSON.stringify(snap),
-      ],
-    );
-    const stored: StoredSnapshot = { ...snap, storedAt: new Date().toISOString() };
-    return stored;
+    const now = new Date();
+    const payload = snap as unknown as Prisma.InputJsonValue;
+    await this.prisma.financeProjectionSnapshot.upsert({
+      where: {
+        scope_refDate_premisesHash: {
+          scope: snap.scope,
+          refDate: snap.refDate,
+          premisesHash: snap.premisesHash,
+        },
+      },
+      create: {
+        id: snapshotIdOf(snap.scope, snap.refDate, snap.premisesHash),
+        scope: snap.scope,
+        refDate: snap.refDate,
+        premisesHash: snap.premisesHash,
+        tz: snap.tz,
+        periodStart: new Date(snap.period.start),
+        periodEnd: new Date(snap.period.end),
+        payload,
+        storedAt: now,
+      },
+      update: {
+        tz: snap.tz,
+        periodStart: new Date(snap.period.start),
+        periodEnd: new Date(snap.period.end),
+        payload,
+        storedAt: now,
+      },
+    });
+    return { ...snap, storedAt: now.toISOString() };
   }
 
   async invalidateRange(startIso: string, endIso: string): Promise<number> {
-    await this.ensure();
-    const { rowCount } = await this.connect().query(
-      `DELETE FROM projection_snapshots WHERE period_start < $2 AND period_end > $1`,
-      [startIso, endIso],
-    );
-    return rowCount ?? 0;
+    const out = await this.prisma.financeProjectionSnapshot.deleteMany({
+      where: {
+        periodStart: { lt: new Date(endIso) },
+        periodEnd: { gt: new Date(startIso) },
+      },
+    });
+    return out.count;
   }
 }
 
-export function createSnapshotStore(): ProjectionSnapshotStore {
-  if (process.env.DATABASE_URL_FINANCE) return new PgProjectionSnapshotStore();
-  return new InMemoryProjectionStore();
+export function createSnapshotStore(prisma: PrismaService): ProjectionSnapshotStore {
+  return new PrismaProjectionSnapshotStore(prisma);
 }
 
 /** Registro de jobs p/ polling do 202 (em memória; ver nota no topo). */

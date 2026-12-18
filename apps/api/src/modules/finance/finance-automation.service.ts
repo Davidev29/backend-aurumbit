@@ -7,8 +7,9 @@ import {
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import { Pool } from 'pg';
+import { PrismaService } from '../../common/prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { maskBarcode, normalizeBarcode } from './barcode';
 import { CreateAutoReceivableDto, CreateExpenseDto } from './finance-automation.dto';
@@ -19,7 +20,6 @@ import {
   autoChargeJobOptions,
   billPayJobOptions,
 } from './finance-automation.queue';
-import { FINANCE_POOL } from './finance-pool.provider';
 import { FinanceNotificationsService } from './finance-notifications.service';
 import { FinanceService } from './finance.service';
 
@@ -65,8 +65,37 @@ export interface AutomationJob {
   lastError: string | null;
 }
 
-const JOB_COLS = `id, "idempotencyKey", "orgId", kind, "payableId", "receivableId", "barcodeMasked",
-  "scheduleDate", provider, "externalId", status, attempts, "lastError", "createdAt", "updatedAt"`;
+const JOB_SELECT = {
+  id: true,
+  idempotencyKey: true,
+  orgId: true,
+  kind: true,
+  payableId: true,
+  receivableId: true,
+  barcodeMasked: true,
+  scheduleDate: true,
+  provider: true,
+  externalId: true,
+  status: true,
+  attempts: true,
+  lastError: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.FinanceFinanceAutomationJobSelect;
+
+type JobRow = Prisma.FinanceFinanceAutomationJobGetPayload<{ select: typeof JOB_SELECT }>;
+
+function isUniqueViolation(e: unknown): boolean {
+  return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
+}
+
+/** Linha Prisma → contrato público (`scheduleDate` YYYY-MM-DD, não Date). */
+function toJob(row: JobRow): AutomationJob {
+  return {
+    ...row,
+    scheduleDate: row.scheduleDate ? row.scheduleDate.toISOString().slice(0, 10) : null,
+  } as unknown as AutomationJob;
+}
 
 function todayISO(nowMs = Date.now()): string {
   return new Date(nowMs).toISOString().slice(0, 10);
@@ -81,7 +110,7 @@ export class FinanceAutomationService {
   private readonly logger = new Logger(FinanceAutomationService.name);
 
   constructor(
-    @Inject(FINANCE_POOL) private readonly pool: Pool,
+    private readonly prisma: PrismaService,
     private readonly finance: FinanceService,
     private readonly notifications: FinanceNotificationsService,
     @Inject(FINANCE_AUTOMATION_PROVIDER) private readonly provider: FinanceAutomationProvider,
@@ -287,10 +316,10 @@ export class FinanceAutomationService {
         description: input.description ?? `Despesa ${payableId}`,
         externalReference: payableId,
       });
-      await this.pool.query(
-        `UPDATE payables SET provider = 'ASAAS', "externalId" = $3 WHERE id = $1 AND "orgId" = $2`,
-        [payableId, orgId, bill.id],
-      );
+      await this.prisma.financePayable.updateMany({
+        where: { id: payableId, orgId },
+        data: { provider: 'ASAAS', externalId: bill.id },
+      });
       const done = await this.setJob(job.id, orgId, immediate ? 'DONE' : 'SCHEDULED', null, bill.id);
       await this.notifications.notify({
         orgId,
@@ -341,11 +370,12 @@ export class FinanceAutomationService {
   }
 
   async getExpenseAutomation(orgId: string, payableId: string): Promise<AutomationJob | null> {
-    const { rows } = await this.pool.query(
-      `SELECT ${JOB_COLS} FROM finance_automation_jobs WHERE "orgId" = $1 AND "payableId" = $2 ORDER BY "createdAt" DESC LIMIT 1`,
-      [orgId, payableId],
-    );
-    return (rows[0] as unknown as AutomationJob) ?? null;
+    const row = await this.prisma.financeFinanceAutomationJob.findFirst({
+      where: { orgId, payableId },
+      orderBy: { createdAt: 'desc' },
+      select: JOB_SELECT,
+    });
+    return row ? toJob(row) : null;
   }
 
   // -- Receitas (cobrança automática) ------------------------------------
@@ -506,10 +536,10 @@ export class FinanceAutomationService {
       } catch {
         identificationField = null; // boleto/PIX sem linha ainda (webhook completa)
       }
-      await this.pool.query(
-        `UPDATE receivables SET provider = 'ASAAS', "externalId" = $3 WHERE id = $1 AND "orgId" = $2`,
-        [receivableId, orgId, charge.id],
-      );
+      await this.prisma.financeReceivable.updateMany({
+        where: { id: receivableId, orgId },
+        data: { provider: 'ASAAS', externalId: charge.id },
+      });
       const done = await this.setJob(job.id, orgId, 'DONE', null, charge.id);
       await this.notifications.notify({
         orgId,
@@ -561,11 +591,11 @@ export class FinanceAutomationService {
   // -- Privados ------------------------------------------------------------
 
   private async findJob(orgId: string, idempotencyKey: string): Promise<AutomationJob | null> {
-    const { rows } = await this.pool.query(
-      `SELECT ${JOB_COLS} FROM finance_automation_jobs WHERE "orgId" = $1 AND "idempotencyKey" = $2`,
-      [orgId, idempotencyKey],
-    );
-    return (rows[0] as unknown as AutomationJob) ?? null;
+    const row = await this.prisma.financeFinanceAutomationJob.findFirst({
+      where: { orgId, idempotencyKey },
+      select: JOB_SELECT,
+    });
+    return row ? toJob(row) : null;
   }
 
   private async claimJob(input: {
@@ -577,19 +607,28 @@ export class FinanceAutomationService {
     barcodeMasked?: string | null;
     scheduleDate?: string | null;
   }): Promise<AutomationJob> {
-    const { rows } = await this.pool.query(
-      `INSERT INTO finance_automation_jobs (id, "idempotencyKey", "orgId", kind, "payableId", "receivableId",
-        "barcodeMasked", "scheduleDate", provider, "externalId", status, attempts, "createdAt", "updatedAt")
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ASAAS',NULL,'QUEUED',0,now(),now())
-       ON CONFLICT ("idempotencyKey") DO NOTHING
-       RETURNING ${JOB_COLS}`,
-      [
-        randomUUID(), input.idempotencyKey, input.orgId, input.kind,
-        input.payableId ?? null, input.receivableId ?? null,
-        input.barcodeMasked ?? null, input.scheduleDate ?? null,
-      ],
-    );
-    if (rows.length > 0) return rows[0] as unknown as AutomationJob;
+    try {
+      const row = await this.prisma.financeFinanceAutomationJob.create({
+        data: {
+          id: randomUUID(),
+          idempotencyKey: input.idempotencyKey,
+          orgId: input.orgId,
+          kind: input.kind,
+          payableId: input.payableId ?? null,
+          receivableId: input.receivableId ?? null,
+          barcodeMasked: input.barcodeMasked ?? null,
+          scheduleDate: input.scheduleDate ? new Date(input.scheduleDate) : null,
+          provider: 'ASAAS',
+          externalId: null,
+          status: 'QUEUED',
+          attempts: 0,
+        },
+        select: JOB_SELECT,
+      });
+      return toJob(row);
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e;
+    }
     const existing = await this.findJob(input.orgId, input.idempotencyKey);
     if (!existing) throw new BadRequestException('job de automação não pôde ser registrado; tente novamente');
     return existing;
@@ -601,14 +640,18 @@ export class FinanceAutomationService {
    * Fecha a race de duplo clique / workers concorrentes antes do provider.
    */
   private async claimForAttempt(jobId: string, orgId: string): Promise<AutomationJob | null> {
-    const { rows } = await this.pool.query(
-      `UPDATE finance_automation_jobs
-       SET status = 'RUNNING', "lastError" = NULL, attempts = attempts + 1, "updatedAt" = now()
-       WHERE id = $1 AND "orgId" = $2 AND status IN ('QUEUED','FAILED')
-       RETURNING ${JOB_COLS}`,
-      [jobId, orgId],
-    );
-    return (rows[0] as unknown as AutomationJob) ?? null;
+    return this.prisma.$transaction(async (tx) => {
+      const owned = await tx.financeFinanceAutomationJob.updateMany({
+        where: { id: jobId, orgId, status: { in: ['QUEUED', 'FAILED'] } },
+        data: { status: 'RUNNING', lastError: null, attempts: { increment: 1 } },
+      });
+      if (owned.count === 0) return null;
+      const row = await tx.financeFinanceAutomationJob.findFirst({
+        where: { id: jobId, orgId },
+        select: JOB_SELECT,
+      });
+      return row ? toJob(row) : null;
+    });
   }
 
   /**
@@ -640,14 +683,21 @@ export class FinanceAutomationService {
     lastError: string | null,
     externalId?: string,
   ): Promise<AutomationJob> {
-    const { rows } = await this.pool.query(
-      `UPDATE finance_automation_jobs
-       SET status = $3, "lastError" = $4, attempts = attempts + 1,
-           "externalId" = COALESCE($5, "externalId"), "updatedAt" = now()
-       WHERE id = $1 AND "orgId" = $2
-       RETURNING ${JOB_COLS}`,
-      [id, orgId, status, lastError, externalId ?? null],
-    );
-    return rows[0] as unknown as AutomationJob;
+    return this.prisma.$transaction(async (tx) => {
+      await tx.financeFinanceAutomationJob.updateMany({
+        where: { id, orgId },
+        data: {
+          status,
+          lastError,
+          attempts: { increment: 1 },
+          ...(externalId != null ? { externalId } : {}),
+        },
+      });
+      const row = await tx.financeFinanceAutomationJob.findFirst({
+        where: { id, orgId },
+        select: JOB_SELECT,
+      });
+      return (row ? toJob(row) : undefined) as unknown as AutomationJob;
+    });
   }
 }

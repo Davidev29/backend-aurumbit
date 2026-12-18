@@ -12,7 +12,6 @@ import { FinanceFlowService } from './finance-flow.service';
 import { FinanceOutboxRelayService } from './finance-outbox-relay.service';
 import { FinanceReadGuard } from './finance-read.guard';
 import { FinanceService } from './finance.service';
-import { FINANCE_POOL, createFinancePool } from './finance-pool.provider';
 import { ProjectionsModule } from './projections.module';
 import { FinanceSyncController } from './sync.controller';
 import { FINANCE_SYNC_QUEUE_PORT, createFinanceSyncQueue } from './sync.queue';
@@ -41,12 +40,11 @@ import { FinanceSyncService } from './sync.service';
 //   `GET /v1/finance/notifications`) + FinanceAutomationService (jobs
 //   idempotentes `UNIQUE(idempotencyKey)`, provider fora de txn, retry via
 //   throw) + FinanceNotificationsService (`UNIQUE(eventId)`).
-// Pool PG próprio (DATABASE_URL_FINANCE); sem acesso a outros domínios.
+// Persistência: PrismaService/SQLite (schema único); sem pool próprio.
 @Module({
   imports: [AuditModule, ProjectionsModule],
   controllers: [FinanceController, FinanceFlowController, FinanceSyncController, FinanceAutomationController, FinanceAutomationInternalController],
   providers: [
-    { provide: FINANCE_POOL, useFactory: createFinancePool },
     { provide: FINANCE_SYNC_QUEUE_PORT, useFactory: createFinanceSyncQueue },
     { provide: FINANCE_AUTOMATION_PROVIDER, useFactory: createFinanceAutomationProvider },
     { provide: FINANCE_AUTOMATION_QUEUE_PORT, useFactory: createFinanceAutomationQueue },

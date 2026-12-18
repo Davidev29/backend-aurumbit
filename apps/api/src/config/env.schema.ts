@@ -62,19 +62,9 @@ const envSchema = z
     DATABASE_URL_QUEUE: z.string().url().optional(),
     // Bancos por domínio (pools PG leem `process.env` direto; o schema precisa
     // declarar p/ o ConfigModule repassar — zod remove chaves desconhecidas).
-    DATABASE_URL_AUTH: z.string().url().optional(),
-    DATABASE_URL_CUSTOMERS: z.string().url().optional(),
-    DATABASE_URL_PRODUCTS: z.string().url().optional(),
-    DATABASE_URL_ACCESS: z.string().url().optional(),
-    DATABASE_URL_LICENSING: z.string().url().optional(),
-    DATABASE_URL_BILLING: z.string().url().optional(),
-    DATABASE_URL_FINANCE: z.string().url().optional(),
-    DATABASE_URL_AUDIT: z.string().url().optional(),
-    DATABASE_URL_COMMUNICATIONS: z.string().url().optional(),
+
     // Leitores só-SELECT (E2/E3): opcionais; ausentes = recursos que os usam
     // respondem degradado (mesmo padrão dos pools por domínio em dev).
-    DATABASE_URL_FINANCE_REPORTS: z.string().url().optional(),
-    DATABASE_URL_AUDIT_READ: z.string().url().optional(),
     // DDL dos 9 schemas (migrate one-shot, direto no Postgres, sem PgBouncer).
     // Opcional e NUNCA lido pelo app em runtime.
     MIGRATOR_DATABASE_URL: z.string().url().optional(),
@@ -163,29 +153,7 @@ const envSchema = z
           'AUTH_JWT_SECRET divergente de JWT_SECRET: o AuthService assina com AUTH_JWT_SECRET (precedência) e o JwtAuthGuard valida só com JWT_SECRET — todo token emitido é rejeitado (401 em toda request). Remova AUTH_JWT_SECRET ou defina-o com o MESMO valor de JWT_SECRET enquanto o jwt.service.ts não ler AUTH_JWT_SECRET.',
       });
     }
-    // Em produção cada domínio exige seu role dedicado (fail-closed: sem URL
-    // por domínio, o boot aborta em vez de subir com pool errado).
     if (val.NODE_ENV !== 'production') return;
-    const required = [
-      'DATABASE_URL_AUTH',
-      'DATABASE_URL_CUSTOMERS',
-      'DATABASE_URL_PRODUCTS',
-      'DATABASE_URL_ACCESS',
-      'DATABASE_URL_LICENSING',
-      'DATABASE_URL_BILLING',
-      'DATABASE_URL_FINANCE',
-      'DATABASE_URL_AUDIT',
-      'DATABASE_URL_COMMUNICATIONS',
-    ] as const;
-    for (const key of required) {
-      if (!val[key]) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: [key],
-          message: `${key} é obrigatória em produção (E2/E3: role dedicada via PgBouncer)`,
-        });
-      }
-    }
     // D2-3(a): chave dedicada do segredo TOTP é obrigatória em produção. Sem
     // ela o segredo de todo usuário seria cifrado com o segredo JWT e a
     // rotação (rotina) do JWT derrubaria o MFA de todos.

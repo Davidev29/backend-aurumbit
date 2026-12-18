@@ -6,7 +6,6 @@ import { randomBytes } from 'node:crypto';
 // `rootDir` da API (TS6059), pois apps/api compila com rootDir próprio e
 // nunca importa os pacotes (mesmo padrão do licensing). Em runtime
 // (ts-jest) o require carrega o .ts real do adapter.
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const adapter = require('../../../../../libs/resend-adapter/src/index') as {
   ResendClient: new (opts: {
     apiKey: string;

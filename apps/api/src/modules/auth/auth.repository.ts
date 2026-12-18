@@ -1,14 +1,22 @@
-import { createAuthPool, getSharedAuthPool } from './auth-pool.provider';
+import {
+  Prisma,
+  type AuthAuthSession,
+  type AuthConsentGrant,
+  type AuthCredential,
+  type AuthEmailVerificationToken,
+  type AuthRefreshToken,
+  type AuthUserIdentity,
+} from '@prisma/client';
+import { PrismaService } from '../../common/prisma/prisma.service';
 import { newId } from './crypto';
 
 /** Token de DI do repositório auth (evita import circular com auth.module). */
 export const AUTH_REPOSITORY = 'AUTH_REPOSITORY';
 
 // ---------------------------------------------------------------------------
-// Camada de persistência do domínio auth (DB `auth` apenas).
-// Colunas espelham prisma/auth/schema.prisma 1:1. Sem FK cross-schema.
+// Camada de persistência do domínio auth.
 // Dois backends: InMemoryAuthRepository (testes unitários, sem infra) e
-// PgAuthRepository (pg Pool lazy; tabelas criadas pelas migrações Prisma).
+// PrismaAuthRepository (PrismaService/SQLite, schema único).
 // ---------------------------------------------------------------------------
 
 export interface IdentityRow {
@@ -331,252 +339,345 @@ export class InMemoryAuthRepository implements IAuthRepository {
 }
 
 // ---------------------------------------------------------------------------
-// Postgres via pg (Pool lazy). Import untyped de propósito: apps/api não
-// declara @prisma/client nem @types/pg; noImplicitAny=false permite `any`.
+// Prisma/SQLite (schema único). O contrato `IAuthRepository` não muda: os
+// serviços continuam falando com a interface.
 // ---------------------------------------------------------------------------
 
-type PgPool = any;
+function isUniqueViolation(e: unknown): boolean {
+  return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
+}
 
-export class PgAuthRepository implements IAuthRepository {
-  private readonly injectedPool: PgPool | null | undefined;
-  private ownPool: PgPool | null = null;
+function isNotFound(e: unknown): boolean {
+  return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2025';
+}
 
-  /**
-   * @param connectionString 1º argumento preservado (compat com quem já
-   *   instanciava `new PgAuthRepository(cs)`).
-   * @param pool 2º: pool compartilhado (AUTH_POOL / `getSharedAuthPool()`). Se
-   *   não for injetado, cai no singleton compartilhado — nunca num `new Pool()`
-   *   próprio, senão o processo abre um segundo pool contra o mesmo
-   *   `DATABASE_URL_AUTH` (D2-5).
-   */
-  constructor(private readonly connectionString?: string, pool?: PgPool | null) {
-    this.injectedPool = pool;
-  }
+export class PrismaAuthRepository implements IAuthRepository {
+  constructor(private readonly prisma: PrismaService) {}
 
-  private db(): PgPool {
-    if (this.injectedPool) return this.injectedPool;
-    const shared = getSharedAuthPool();
-    if (shared) return shared;
-    // Só reached quando `getSharedAuthPool()` devolveu null (sem DATABASE_URL_*)
-    // e o repo recebeu uma connectionString explícita: pool próprio, com os
-    // MESMOS limites do compartilhado (nunca `new Pool(cs)` cru = espera infinita).
-    if (this.ownPool) return this.ownPool;
-    const cs = this.connectionString;
-    if (!cs) throw new Error('auth DB indisponível: defina DATABASE_URL_AUTH.');
-    this.ownPool = createAuthPool(cs);
-    return this.ownPool;
+  private static mapIdentity(r: AuthUserIdentity): IdentityRow {
+    return {
+      id: r.id,
+      emailNorm: r.email_norm,
+      emailDisplay: r.email_display,
+      status: r.status,
+      emailVerifiedAt: r.email_verified_at,
+      failedAttempts: r.failed_attempts,
+      lockedUntil: r.locked_until,
+      mfaEnabled: r.mfa_enabled,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+    };
   }
-
-  private static mapIdentity(r: any): IdentityRow {
-    return { id: r.id, emailNorm: r.email_norm, emailDisplay: r.email_display, status: r.status, emailVerifiedAt: r.email_verified_at, failedAttempts: r.failed_attempts, lockedUntil: r.locked_until, mfaEnabled: r.mfa_enabled, createdAt: r.createdAt, updatedAt: r.updatedAt };
+  private static mapCredential(r: AuthCredential): CredentialRow {
+    return {
+      id: r.id,
+      identityId: r.identity_id,
+      passwordHash: r.password_hash,
+      recoveryHash: r.recovery_hash,
+      recoveryExpiresAt: r.recovery_expires_at,
+      recoveryUsedAt: r.recovery_used_at,
+      mfaSecretEnc: r.mfa_secret_enc,
+      mfaVerifiedAt: r.mfa_verified_at,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+    };
   }
-  private static mapCredential(r: any): CredentialRow {
-    return { id: r.id, identityId: r.identity_id, passwordHash: r.password_hash, recoveryHash: r.recovery_hash, recoveryExpiresAt: r.recovery_expires_at, recoveryUsedAt: r.recovery_used_at, mfaSecretEnc: r.mfa_secret_enc, mfaVerifiedAt: r.mfa_verified_at, createdAt: r.createdAt, updatedAt: r.updatedAt };
+  private static mapSession(r: AuthAuthSession): SessionRow {
+    return {
+      id: r.id,
+      identityId: r.identity_id,
+      familyId: r.family_id,
+      deviceLabel: r.device_label,
+      status: r.status,
+      revokedReason: r.revoked_reason,
+      expiresAt: r.expires_at,
+      lastSeenAt: r.last_seen_at,
+      createdAt: r.createdAt,
+    };
   }
-  private static mapSession(r: any): SessionRow {
-    return { id: r.id, identityId: r.identity_id, familyId: r.family_id, deviceLabel: r.device_label, status: r.status, revokedReason: r.revoked_reason, expiresAt: r.expires_at, lastSeenAt: r.last_seen_at, createdAt: r.createdAt };
+  private static mapToken(r: AuthRefreshToken): RefreshTokenRow {
+    return {
+      id: r.id,
+      sessionId: r.session_id,
+      familyId: r.family_id,
+      tokenHash: r.token_hash,
+      parentHash: r.parent_hash,
+      status: r.status,
+      expiresAt: r.expires_at,
+      rotatedAt: r.rotated_at,
+      createdAt: r.createdAt,
+    };
   }
-  private static mapToken(r: any): RefreshTokenRow {
-    return { id: r.id, sessionId: r.session_id, familyId: r.family_id, tokenHash: r.token_hash, parentHash: r.parent_hash, status: r.status, expiresAt: r.expires_at, rotatedAt: r.rotated_at, createdAt: r.createdAt };
+  private static mapVerification(r: AuthEmailVerificationToken): VerificationRow {
+    return {
+      id: r.id,
+      identityId: r.identity_id,
+      tokenHash: r.token_hash,
+      expiresAt: r.expires_at,
+      consumedAt: r.consumed_at,
+      createdAt: r.createdAt,
+    };
+  }
+  private static mapConsent(r: AuthConsentGrant): ConsentRow {
+    return { id: r.id, identityId: r.identity_id, type: r.type, version: r.version, acceptedAt: r.accepted_at };
   }
 
   async findIdentityByEmailNorm(emailNorm: string): Promise<IdentityRow | null> {
-    const { rows } = await this.db().query('SELECT * FROM auth.user_identities WHERE email_norm = $1 LIMIT 1', [emailNorm]);
-    return rows[0] ? PgAuthRepository.mapIdentity(rows[0]) : null;
+    const r = await this.prisma.authUserIdentity.findUnique({ where: { email_norm: emailNorm } });
+    return r ? PrismaAuthRepository.mapIdentity(r) : null;
   }
   async findIdentityById(id: string): Promise<IdentityRow | null> {
-    const { rows } = await this.db().query('SELECT * FROM auth.user_identities WHERE id = $1 LIMIT 1', [id]);
-    return rows[0] ? PgAuthRepository.mapIdentity(rows[0]) : null;
+    const r = await this.prisma.authUserIdentity.findUnique({ where: { id } });
+    return r ? PrismaAuthRepository.mapIdentity(r) : null;
   }
   async createIdentity(input: { emailNorm: string; emailDisplay: string; status: string }): Promise<IdentityRow> {
-    const { rows } = await this.db().query(
-      'INSERT INTO auth.user_identities (id, email_norm, email_display, status) VALUES ($1,$2,$3,$4) RETURNING *',
-      [newId(), input.emailNorm, input.emailDisplay, input.status],
-    );
-    return PgAuthRepository.mapIdentity(rows[0]);
+    const r = await this.prisma.authUserIdentity.create({
+      data: { email_norm: input.emailNorm, email_display: input.emailDisplay, status: input.status },
+    });
+    return PrismaAuthRepository.mapIdentity(r);
   }
-  async updateIdentity(id: string, patch: Partial<Pick<IdentityRow, 'status' | 'emailNorm' | 'emailDisplay' | 'emailVerifiedAt' | 'failedAttempts' | 'lockedUntil' | 'mfaEnabled'>>): Promise<IdentityRow> {
-    const sets: string[] = ['"updatedAt" = now()'];
-    const vals: any[] = [];
-    const push = (col: string, v: unknown) => {
-      vals.push(v);
-      sets.push(`${col} = $${vals.length}`);
-    };
-    if (patch.status !== undefined) push('status', patch.status);
-    if (patch.emailNorm !== undefined) push('email_norm', patch.emailNorm);
-    if (patch.emailDisplay !== undefined) push('email_display', patch.emailDisplay);
-    if (patch.emailVerifiedAt !== undefined) push('email_verified_at', patch.emailVerifiedAt);
-    if (patch.failedAttempts !== undefined) push('failed_attempts', patch.failedAttempts);
-    if (patch.lockedUntil !== undefined) push('locked_until', patch.lockedUntil);
-    if (patch.mfaEnabled !== undefined) push('mfa_enabled', patch.mfaEnabled);
-    vals.push(id);
-    const { rows } = await this.db().query(`UPDATE auth.user_identities SET ${sets.join(', ')} WHERE id = $${vals.length} RETURNING *`, vals);
-    if (!rows[0]) throw new Error('IDENTITY_NOT_FOUND');
-    return PgAuthRepository.mapIdentity(rows[0]);
+  async updateIdentity(
+    id: string,
+    patch: Partial<
+      Pick<
+        IdentityRow,
+        'status' | 'emailNorm' | 'emailDisplay' | 'emailVerifiedAt' | 'failedAttempts' | 'lockedUntil' | 'mfaEnabled'
+      >
+    >,
+  ): Promise<IdentityRow> {
+    const data: Prisma.AuthUserIdentityUpdateInput = {};
+    if (patch.status !== undefined) data.status = patch.status;
+    if (patch.emailNorm !== undefined) data.email_norm = patch.emailNorm;
+    if (patch.emailDisplay !== undefined) data.email_display = patch.emailDisplay;
+    if (patch.emailVerifiedAt !== undefined) data.email_verified_at = patch.emailVerifiedAt;
+    if (patch.failedAttempts !== undefined) data.failed_attempts = patch.failedAttempts;
+    if (patch.lockedUntil !== undefined) data.locked_until = patch.lockedUntil;
+    if (patch.mfaEnabled !== undefined) data.mfa_enabled = patch.mfaEnabled;
+    try {
+      return PrismaAuthRepository.mapIdentity(
+        await this.prisma.authUserIdentity.update({ where: { id }, data }),
+      );
+    } catch (e) {
+      if (isNotFound(e)) throw new Error('IDENTITY_NOT_FOUND');
+      throw e;
+    }
   }
   /**
-   * D2-2: `failed_attempts` incrementado no próprio statement — sem read-then-write
-   * em Node. No Postgres TODAS as expressões do `SET` são avaliadas contra a
-   * linha ANTES do update, então `failed_attempts + 1` no `CASE` é o valor
-   * pós-incremento: o lockout é derivado do contador real, sem corrida. N
-   * logins simultâneos somam N (antes: todos gravavam `k+1` absoluto e a conta
-   * nunca travava, deixando `MAX_FAILED_ATTEMPTS` inatingível).
+   * D2-2: incremento ATÔMICO no próprio statement (SQLite), com lockout
+   * derivado do contador real. N logins simultâneos somam N; o read-then-write
+   * em Node nunca pode substituir isto.
    */
-  async incrementFailedAttempts(input: { id: string; max: number; lockedStatus: string; lockedUntil: Date }): Promise<IdentityRow> {
-    const { rows } = await this.db().query(
-      `UPDATE auth.user_identities
-          SET failed_attempts = failed_attempts + 1,
-              status = CASE WHEN failed_attempts + 1 >= $2 THEN $3 ELSE status END,
-              locked_until = CASE WHEN failed_attempts + 1 >= $2 THEN $4 ELSE locked_until END,
-              "updatedAt" = now()
-        WHERE id = $1
-        RETURNING *`,
-      [input.id, input.max, input.lockedStatus, input.lockedUntil],
-    );
+  async incrementFailedAttempts(input: {
+    id: string;
+    max: number;
+    lockedStatus: string;
+    lockedUntil: Date;
+  }): Promise<IdentityRow> {
+    const rows = await this.prisma.$queryRaw<AuthUserIdentity[]>`
+      UPDATE auth_user_identities
+         SET failed_attempts = failed_attempts + 1,
+             status = CASE WHEN failed_attempts + 1 >= ${input.max} THEN ${input.lockedStatus} ELSE status END,
+             locked_until = CASE WHEN failed_attempts + 1 >= ${input.max} THEN ${input.lockedUntil} ELSE locked_until END,
+             updatedAt = CURRENT_TIMESTAMP
+       WHERE id = ${input.id}
+   RETURNING *`;
     if (!rows[0]) throw new Error('IDENTITY_NOT_FOUND');
-    return PgAuthRepository.mapIdentity(rows[0]);
+    return PrismaAuthRepository.mapIdentity(rows[0]);
   }
   async findCredentialByIdentityId(identityId: string): Promise<CredentialRow | null> {
-    const { rows } = await this.db().query('SELECT * FROM auth.credentials WHERE identity_id = $1 LIMIT 1', [identityId]);
-    return rows[0] ? PgAuthRepository.mapCredential(rows[0]) : null;
+    const r = await this.prisma.authCredential.findUnique({ where: { identity_id: identityId } });
+    return r ? PrismaAuthRepository.mapCredential(r) : null;
   }
   async findCredentialByRecoveryHash(hash: string): Promise<CredentialRow | null> {
-    const { rows } = await this.db().query('SELECT * FROM auth.credentials WHERE recovery_hash = $1 LIMIT 1', [hash]);
-    return rows[0] ? PgAuthRepository.mapCredential(rows[0]) : null;
+    const r = await this.prisma.authCredential.findUnique({ where: { recovery_hash: hash } });
+    return r ? PrismaAuthRepository.mapCredential(r) : null;
   }
   async createCredential(input: { identityId: string; passwordHash: string }): Promise<CredentialRow> {
-    const { rows } = await this.db().query('INSERT INTO auth.credentials (id, identity_id, password_hash) VALUES ($1,$2,$3) RETURNING *', [newId(), input.identityId, input.passwordHash]);
-    return PgAuthRepository.mapCredential(rows[0]);
+    const r = await this.prisma.authCredential.create({
+      data: { identity_id: input.identityId, password_hash: input.passwordHash },
+    });
+    return PrismaAuthRepository.mapCredential(r);
   }
-  async updateCredential(identityId: string, patch: Partial<Pick<CredentialRow, 'passwordHash' | 'recoveryHash' | 'recoveryExpiresAt' | 'recoveryUsedAt' | 'mfaSecretEnc' | 'mfaVerifiedAt'>>): Promise<CredentialRow> {
-    const sets: string[] = ['"updatedAt" = now()'];
-    const vals: any[] = [];
-    const push = (col: string, v: unknown) => {
-      vals.push(v);
-      sets.push(`${col} = $${vals.length}`);
-    };
-    if (patch.passwordHash !== undefined) push('password_hash', patch.passwordHash);
-    if (patch.recoveryHash !== undefined) push('recovery_hash', patch.recoveryHash);
-    if (patch.recoveryExpiresAt !== undefined) push('recovery_expires_at', patch.recoveryExpiresAt);
-    if (patch.recoveryUsedAt !== undefined) push('recovery_used_at', patch.recoveryUsedAt);
-    if (patch.mfaSecretEnc !== undefined) push('mfa_secret_enc', patch.mfaSecretEnc);
-    if (patch.mfaVerifiedAt !== undefined) push('mfa_verified_at', patch.mfaVerifiedAt);
-    vals.push(identityId);
-    const { rows } = await this.db().query(`UPDATE auth.credentials SET ${sets.join(', ')} WHERE identity_id = $${vals.length} RETURNING *`, vals);
-    if (!rows[0]) throw new Error('CREDENTIAL_NOT_FOUND');
-    return PgAuthRepository.mapCredential(rows[0]);
+  async updateCredential(
+    identityId: string,
+    patch: Partial<
+      Pick<CredentialRow, 'passwordHash' | 'recoveryHash' | 'recoveryExpiresAt' | 'recoveryUsedAt' | 'mfaSecretEnc' | 'mfaVerifiedAt'>
+    >,
+  ): Promise<CredentialRow> {
+    const data: Prisma.AuthCredentialUpdateInput = {};
+    if (patch.passwordHash !== undefined) data.password_hash = patch.passwordHash;
+    if (patch.recoveryHash !== undefined) data.recovery_hash = patch.recoveryHash;
+    if (patch.recoveryExpiresAt !== undefined) data.recovery_expires_at = patch.recoveryExpiresAt;
+    if (patch.recoveryUsedAt !== undefined) data.recovery_used_at = patch.recoveryUsedAt;
+    if (patch.mfaSecretEnc !== undefined) data.mfa_secret_enc = patch.mfaSecretEnc;
+    if (patch.mfaVerifiedAt !== undefined) data.mfa_verified_at = patch.mfaVerifiedAt;
+    try {
+      return PrismaAuthRepository.mapCredential(
+        await this.prisma.authCredential.update({ where: { identity_id: identityId }, data }),
+      );
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new Error('RECOVERY_HASH_CONFLICT');
+      if (isNotFound(e)) throw new Error('CREDENTIAL_NOT_FOUND');
+      throw e;
+    }
   }
   async createSession(input: { identityId: string; familyId: string; deviceLabel: string | null; expiresAt: Date }): Promise<SessionRow> {
-    const { rows } = await this.db().query(
-      'INSERT INTO auth.auth_sessions (id, identity_id, family_id, device_label, status, expires_at) VALUES ($1,$2,$3,$4,\'ACTIVE\',$5) RETURNING *',
-      [newId(), input.identityId, input.familyId, input.deviceLabel, input.expiresAt],
-    );
-    return PgAuthRepository.mapSession(rows[0]);
+    const r = await this.prisma.authAuthSession.create({
+      data: {
+        identity_id: input.identityId,
+        family_id: input.familyId,
+        device_label: input.deviceLabel,
+        status: 'ACTIVE',
+        expires_at: input.expiresAt,
+      },
+    });
+    return PrismaAuthRepository.mapSession(r);
   }
   async findSessionById(id: string): Promise<SessionRow | null> {
-    const { rows } = await this.db().query('SELECT * FROM auth.auth_sessions WHERE id = $1 LIMIT 1', [id]);
-    return rows[0] ? PgAuthRepository.mapSession(rows[0]) : null;
+    const r = await this.prisma.authAuthSession.findUnique({ where: { id } });
+    return r ? PrismaAuthRepository.mapSession(r) : null;
   }
   async listSessionsByIdentity(identityId: string): Promise<SessionRow[]> {
-    const { rows } = await this.db().query('SELECT * FROM auth.auth_sessions WHERE identity_id = $1 ORDER BY last_seen_at DESC LIMIT 50', [identityId]);
-    return rows.map(PgAuthRepository.mapSession);
+    const rows = await this.prisma.authAuthSession.findMany({
+      where: { identity_id: identityId },
+      orderBy: { last_seen_at: 'desc' },
+      take: 50,
+    });
+    return rows.map(PrismaAuthRepository.mapSession);
   }
-  async updateSession(id: string, patch: Partial<Pick<SessionRow, 'status' | 'revokedReason' | 'lastSeenAt' | 'expiresAt'>>): Promise<SessionRow> {
-    const sets: string[] = [];
-    const vals: any[] = [];
-    const push = (col: string, v: unknown) => {
-      vals.push(v);
-      sets.push(`${col} = $${vals.length}`);
-    };
-    if (patch.status !== undefined) push('status', patch.status);
-    if (patch.revokedReason !== undefined) push('revoked_reason', patch.revokedReason);
-    if (patch.lastSeenAt !== undefined) push('last_seen_at', patch.lastSeenAt);
-    if (patch.expiresAt !== undefined) push('expires_at', patch.expiresAt);
-    if (sets.length === 0) {
+  async updateSession(
+    id: string,
+    patch: Partial<Pick<SessionRow, 'status' | 'revokedReason' | 'lastSeenAt' | 'expiresAt'>>,
+  ): Promise<SessionRow> {
+    const data: Prisma.AuthAuthSessionUpdateInput = {};
+    if (patch.status !== undefined) data.status = patch.status;
+    if (patch.revokedReason !== undefined) data.revoked_reason = patch.revokedReason;
+    if (patch.lastSeenAt !== undefined) data.last_seen_at = patch.lastSeenAt;
+    if (patch.expiresAt !== undefined) data.expires_at = patch.expiresAt;
+    if (Object.keys(data).length === 0) {
       const cur = await this.findSessionById(id);
       if (!cur) throw new Error('SESSION_NOT_FOUND');
       return cur;
     }
-    vals.push(id);
-    const { rows } = await this.db().query(`UPDATE auth.auth_sessions SET ${sets.join(', ')} WHERE id = $${vals.length} RETURNING *`, vals);
-    if (!rows[0]) throw new Error('SESSION_NOT_FOUND');
-    return PgAuthRepository.mapSession(rows[0]);
+    try {
+      return PrismaAuthRepository.mapSession(await this.prisma.authAuthSession.update({ where: { id }, data }));
+    } catch (e) {
+      if (isNotFound(e)) throw new Error('SESSION_NOT_FOUND');
+      throw e;
+    }
   }
   async revokeFamilySessions(familyId: string, reason: string, exceptSessionId?: string): Promise<number> {
-    const { rowCount } = await this.db().query(
-      "UPDATE auth.auth_sessions SET status = 'REVOKED', revoked_reason = $1 WHERE family_id = $2 AND status = 'ACTIVE' AND ($3::text IS NULL OR id <> $3)",
-      [reason, familyId, exceptSessionId ?? null],
-    );
-    return rowCount ?? 0;
+    const out = await this.prisma.authAuthSession.updateMany({
+      where: {
+        family_id: familyId,
+        status: 'ACTIVE',
+        ...(exceptSessionId ? { id: { not: exceptSessionId } } : {}),
+      },
+      data: { status: 'REVOKED', revoked_reason: reason },
+    });
+    return out.count;
   }
   async createRefreshToken(input: { sessionId: string; familyId: string; tokenHash: string; parentHash: string | null; expiresAt: Date }): Promise<RefreshTokenRow> {
-    const { rows } = await this.db().query(
-      "INSERT INTO auth.refresh_tokens (id, session_id, family_id, token_hash, parent_hash, status, expires_at) VALUES ($1,$2,$3,$4,$5,'ACTIVE',$6) RETURNING *",
-      [newId(), input.sessionId, input.familyId, input.tokenHash, input.parentHash, input.expiresAt],
-    );
-    return PgAuthRepository.mapToken(rows[0]);
+    try {
+      const r = await this.prisma.authRefreshToken.create({
+        data: {
+          session_id: input.sessionId,
+          family_id: input.familyId,
+          token_hash: input.tokenHash,
+          parent_hash: input.parentHash,
+          status: 'ACTIVE',
+          expires_at: input.expiresAt,
+        },
+      });
+      return PrismaAuthRepository.mapToken(r);
+    } catch (e) {
+      if (isUniqueViolation(e)) throw new Error('TOKEN_HASH_CONFLICT');
+      throw e;
+    }
   }
   async findRefreshTokenByHash(hash: string): Promise<RefreshTokenRow | null> {
-    const { rows } = await this.db().query('SELECT * FROM auth.refresh_tokens WHERE token_hash = $1 LIMIT 1', [hash]);
-    return rows[0] ? PgAuthRepository.mapToken(rows[0]) : null;
+    const r = await this.prisma.authRefreshToken.findUnique({ where: { token_hash: hash } });
+    return r ? PrismaAuthRepository.mapToken(r) : null;
   }
   async updateRefreshToken(id: string, patch: Partial<Pick<RefreshTokenRow, 'status' | 'rotatedAt'>>): Promise<RefreshTokenRow> {
-    const sets: string[] = [];
-    const vals: any[] = [];
-    if (patch.status !== undefined) {
-      vals.push(patch.status);
-      sets.push(`status = $${vals.length}`);
+    const data: Prisma.AuthRefreshTokenUpdateInput = {};
+    if (patch.status !== undefined) data.status = patch.status;
+    if (patch.rotatedAt !== undefined) data.rotated_at = patch.rotatedAt;
+    try {
+      return PrismaAuthRepository.mapToken(await this.prisma.authRefreshToken.update({ where: { id }, data }));
+    } catch (e) {
+      if (isNotFound(e)) throw new Error('TOKEN_NOT_FOUND');
+      throw e;
     }
-    if (patch.rotatedAt !== undefined) {
-      vals.push(patch.rotatedAt);
-      sets.push(`rotated_at = $${vals.length}`);
-    }
-    vals.push(id);
-    const { rows } = await this.db().query(`UPDATE auth.refresh_tokens SET ${sets.join(', ')} WHERE id = $${vals.length} RETURNING *`, vals);
-    if (!rows[0]) throw new Error('TOKEN_NOT_FOUND');
-    return PgAuthRepository.mapToken(rows[0]);
   }
   /**
-   * D2-1: rotação CAS — `AND status = 'ACTIVE'` (mesmo padrão de guarda já usado
-   * em `revokeFamilyTokens`/`revokeFamilySessions` deste arquivo). O `rowCount`
-   * decide o vencedor da race: só o request que Rotacionou o token pode criar o
-   * filho; o perdedor recebe `null` e cai na detecção de REUSO no serviço.
+   * D2-1: rotação CAS — só `ACTIVE` → `ROTATED`. O count decide o vencedor da
+   * race: o perdedor recebe `null` e cai na detecção de REUSO no serviço.
    */
   async rotateRefreshToken(id: string, rotatedAt: Date): Promise<RefreshTokenRow | null> {
-    const { rows } = await this.db().query(
-      "UPDATE auth.refresh_tokens SET status = 'ROTATED', rotated_at = $2 WHERE id = $1 AND status = 'ACTIVE' RETURNING *",
-      [id, rotatedAt],
-    );
-    return rows[0] ? PgAuthRepository.mapToken(rows[0]) : null;
+    const out = await this.prisma.authRefreshToken.updateMany({
+      where: { id, status: 'ACTIVE' },
+      data: { status: 'ROTATED', rotated_at: rotatedAt },
+    });
+    if (out.count === 0) return null;
+    const r = await this.prisma.authRefreshToken.findUnique({ where: { id } });
+    return r ? PrismaAuthRepository.mapToken(r) : null;
   }
   async revokeFamilyTokens(familyId: string, reasonStatus: string): Promise<number> {
-    const { rowCount } = await this.db().query("UPDATE auth.refresh_tokens SET status = $1 WHERE family_id = $2 AND status = 'ACTIVE'", [reasonStatus, familyId]);
-    return rowCount ?? 0;
+    const out = await this.prisma.authRefreshToken.updateMany({
+      where: { family_id: familyId, status: 'ACTIVE' },
+      data: { status: reasonStatus },
+    });
+    return out.count;
   }
   async createVerificationToken(input: { identityId: string; tokenHash: string; expiresAt: Date }): Promise<VerificationRow> {
-    const { rows } = await this.db().query('INSERT INTO auth.email_verification_tokens (id, identity_id, token_hash, expires_at) VALUES ($1,$2,$3,$4) RETURNING *', [newId(), input.identityId, input.tokenHash, input.expiresAt]);
-    const r = rows[0];
-    return { id: r.id, identityId: r.identity_id, tokenHash: r.token_hash, expiresAt: r.expires_at, consumedAt: r.consumed_at, createdAt: r.createdAt };
+    const r = await this.prisma.authEmailVerificationToken.create({
+      data: { identity_id: input.identityId, token_hash: input.tokenHash, expires_at: input.expiresAt },
+    });
+    return PrismaAuthRepository.mapVerification(r);
   }
   async findVerificationTokenByHash(hash: string): Promise<VerificationRow | null> {
-    const { rows } = await this.db().query('SELECT * FROM auth.email_verification_tokens WHERE token_hash = $1 LIMIT 1', [hash]);
-    if (!rows[0]) return null;
-    const r = rows[0];
-    return { id: r.id, identityId: r.identity_id, tokenHash: r.token_hash, expiresAt: r.expires_at, consumedAt: r.consumed_at, createdAt: r.createdAt };
+    const r = await this.prisma.authEmailVerificationToken.findUnique({ where: { token_hash: hash } });
+    return r ? PrismaAuthRepository.mapVerification(r) : null;
   }
   async consumeVerificationToken(id: string): Promise<void> {
-    await this.db().query('UPDATE auth.email_verification_tokens SET consumed_at = now() WHERE id = $1', [id]);
+    await this.prisma.authEmailVerificationToken.update({ where: { id }, data: { consumed_at: new Date() } });
   }
   async createConsent(input: { identityId: string; type: string; version: string }): Promise<ConsentRow> {
-    const { rows } = await this.db().query('INSERT INTO auth.consent_grants (id, identity_id, type, version) VALUES ($1,$2,$3,$4) ON CONFLICT (identity_id, type, version) DO NOTHING RETURNING *', [newId(), input.identityId, input.type, input.version]);
-    const r = rows[0] ?? { id: newId(), identity_id: input.identityId, type: input.type, version: input.version, accepted_at: new Date() };
-    return { id: r.id, identityId: r.identity_id ?? input.identityId, type: r.type ?? input.type, version: r.version ?? input.version, acceptedAt: r.accepted_at ?? new Date() };
+    try {
+      const r = await this.prisma.authConsentGrant.create({
+        data: { identity_id: input.identityId, type: input.type, version: input.version },
+      });
+      return PrismaAuthRepository.mapConsent(r);
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e;
+      const r = await this.prisma.authConsentGrant.findUnique({
+        where: { identity_id_type_version: { identity_id: input.identityId, type: input.type, version: input.version } },
+      });
+      if (r) return PrismaAuthRepository.mapConsent(r);
+      return { id: newId(), identityId: input.identityId, type: input.type, version: input.version, acceptedAt: new Date() };
+    }
   }
   async listConsentsByIdentity(identityId: string): Promise<ConsentRow[]> {
-    const { rows } = await this.db().query('SELECT * FROM auth.consent_grants WHERE identity_id = $1 ORDER BY accepted_at ASC', [identityId]);
-    return rows.map((r: any) => ({ id: r.id, identityId: r.identity_id, type: r.type, version: r.version, acceptedAt: r.accepted_at }));
+    const rows = await this.prisma.authConsentGrant.findMany({
+      where: { identity_id: identityId },
+      orderBy: { accepted_at: 'asc' },
+    });
+    return rows.map(PrismaAuthRepository.mapConsent);
   }
   async emitOutbox(input: { eventId: string; aggregate: string; aggregateId: string; type: string; payload: unknown }): Promise<void> {
-    await this.db().query('INSERT INTO auth.outbox_events (id, "eventId", aggregate, "aggregateId", type, payload) VALUES ($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT ("eventId") DO NOTHING', [newId(), input.eventId, input.aggregate, input.aggregateId, input.type, JSON.stringify(input.payload ?? {})]);
+    try {
+      await this.prisma.authOutboxEvent.create({
+        data: {
+          eventId: input.eventId,
+          aggregate: input.aggregate,
+          aggregateId: input.aggregateId,
+          type: input.type,
+          payload: (input.payload ?? {}) as Prisma.InputJsonValue,
+        },
+      });
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e;
+    }
   }
 }

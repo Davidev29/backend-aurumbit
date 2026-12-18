@@ -1,7 +1,8 @@
 import { validateEnv } from '../../config/env.schema';
 import { JwtService } from '../../common/auth/jwt.service';
-import { __setSecurityEventPoolForTests } from '../audit/security-events';
-import { InMemoryAuthRepository, PgAuthRepository } from './auth.repository';
+import { createTestDb } from '../../common/testing/sqlite-test-db';
+import { __setSecurityEventSinkForTests } from '../audit/security-events';
+import { InMemoryAuthRepository, PrismaAuthRepository } from './auth.repository';
 import { assertMfaEncKeyConfig, AuthService, ROTATION_GRACE_MS } from './auth.service';
 import { AuthError } from './auth.types';
 import { decryptSecret, deriveEncKey, encryptSecret, sha256Hex, totpCode } from './crypto';
@@ -10,6 +11,8 @@ import { decryptSecret, deriveEncKey, encryptSecret, sha256Hex, totpCode } from 
 // Correções D2-1..D2-4: concorrência (o teste sequencial de reuse.spec.ts não
 // pega race), fail-fast de chave MFA e rejeição de placeholder.
 // ---------------------------------------------------------------------------
+
+jest.setTimeout(30_000);
 
 const SECRET = 'test-jwt-secret-32chars-minimum!!';
 const MFA_LABEL = 'aurum-mfa-v1'; // NEVER mudar (ver auth.service.ts)
@@ -43,18 +46,17 @@ function activeTokens(repo: InMemoryAuthRepository): Array<{ id: string; familyI
 }
 
 /**
- * Captura os eventos de segurança (fire-and-forget) num pool fake — permite
+ * Captura os eventos de segurança (fire-and-forget) num sink fake — permite
  * provar que a corrida benigna NÃO emite o evento de reuso (REUSE_DETECTED).
  */
 function captureSecurityEvents() {
   const calls: Array<{ type: string; meta: string }> = [];
-  const pool = {
-    query: jest.fn(async (_sql: string, params?: unknown[]) => {
-      calls.push({ type: String(params?.[0]), meta: String(params?.[4]) });
-      return { rows: [], rowCount: 1 };
+  const sink = {
+    write: jest.fn(async (input: { type: string; metadata: Record<string, unknown> }) => {
+      calls.push({ type: input.type, meta: JSON.stringify(input.metadata) });
     }),
   };
-  __setSecurityEventPoolForTests(pool);
+  __setSecurityEventSinkForTests(sink);
   return { calls };
 }
 
@@ -115,42 +117,36 @@ describe('D2-1 rotação de refresh token é atômica (CAS)', () => {
     expect((loser.reason as AuthError).code).toBe('INVALID_TOKEN');
   });
 
-  it('SQL: o UPDATE de rotação carrega a guarda `AND status = ACTIVE` e devolve null no perdedor', async () => {
-    // Pool fake STATEFUL (mesmo padrão de finance-automation.spec.ts:274-320):
-    // emula a semântica do Postgres guided pela própria guarda presente no SQL.
-    let row: Record<string, unknown> = {
-      id: 'tok-1',
-      session_id: 'ses-1',
-      family_id: 'fam-1',
-      token_hash: 'h1',
-      parent_hash: null,
-      status: 'ACTIVE',
-      expires_at: new Date(Date.now() + 86_400_000),
-      rotated_at: null,
-      createdAt: new Date(),
-    };
-    const seen: string[] = [];
-    const query = jest.fn(async (sqlText: string) => {
-      seen.push(sqlText);
-      if (sqlText.includes("SET status = 'ROTATED'")) {
-        // Guarda ausente => o UPDATE rotacionaria duas vezes (o bug D2-1).
-        expect(sqlText).toContain("WHERE id = $1 AND status = 'ACTIVE'");
-        expect(sqlText).toContain('RETURNING *');
-        if (row.status !== 'ACTIVE') return { rows: [], rowCount: 0 };
-        row = { ...row, status: 'ROTATED', rotated_at: new Date() };
-        return { rows: [row], rowCount: 1 };
-      }
-      return { rows: [], rowCount: 0 };
-    });
-    const repo = new PgAuthRepository(undefined, { query } as never);
+  it('CAS no SQLite: a rotação só vence uma vez; o perdedor recebe null', async () => {
+    const testDb = await createTestDb();
+    try {
+      await testDb.prisma.authUserIdentity.create({
+        data: { id: 'id-1', email_norm: 'cas@aurum.test', email_display: 'cas@aurum.test' },
+      });
+      await testDb.prisma.authAuthSession.create({
+        data: { id: 'ses-1', identity_id: 'id-1', family_id: 'fam-1', expires_at: new Date(Date.now() + 86_400_000) },
+      });
+      await testDb.prisma.authRefreshToken.create({
+        data: {
+          id: 'tok-1',
+          session_id: 'ses-1',
+          family_id: 'fam-1',
+          token_hash: 'h1',
+          status: 'ACTIVE',
+          expires_at: new Date(Date.now() + 86_400_000),
+        },
+      });
+      const repo = new PrismaAuthRepository(testDb.prisma);
 
-    const winner = await repo.rotateRefreshToken('tok-1', new Date());
-    const loser = await repo.rotateRefreshToken('tok-1', new Date());
+      const winner = await repo.rotateRefreshToken('tok-1', new Date());
+      const loser = await repo.rotateRefreshToken('tok-1', new Date());
 
-    expect(winner?.status).toBe('ROTATED');
-    expect(loser).toBeNull();
-    expect(query).toHaveBeenCalledTimes(2);
-    expect(seen[0]).toBe("UPDATE auth.refresh_tokens SET status = 'ROTATED', rotated_at = $2 WHERE id = $1 AND status = 'ACTIVE' RETURNING *");
+      expect(winner?.status).toBe('ROTATED');
+      expect(loser).toBeNull();
+      expect((await testDb.prisma.authRefreshToken.findUniqueOrThrow({ where: { id: 'tok-1' } })).status).toBe('ROTATED');
+    } finally {
+      await testDb.cleanup();
+    }
   });
 });
 
@@ -161,7 +157,7 @@ describe('D2-1 rotação de refresh token é atômica (CAS)', () => {
 describe('janela de graça da rotação de refresh (self-DoS)', () => {
   afterEach(() => {
     // Devolve o singleton da trilha de segurança ao estado lazy (sem pool).
-    __setSecurityEventPoolForTests(undefined);
+    __setSecurityEventSinkForTests(undefined);
   });
 
   it('(a) perdedor DENTRO da janela: família preservada, sem REUSED e filho do vencedor segue válido', async () => {
@@ -305,35 +301,26 @@ describe('D2-2 contador de falhas de login é atômico', () => {
     await expect(svc.login({ email: 'lock@example.com', password: 'strong-pass-01' })).rejects.toMatchObject({ code: 'ACCOUNT_LOCKED' });
   });
 
-  it('SQL: incrementa no statement (failed_attempts + 1) e deriva o lockout no mesmo UPDATE', async () => {
-    let row: Record<string, unknown> = { id: 'id-1', failed_attempts: 0, status: 'ACTIVE', locked_until: null, createdAt: new Date() };
-    const seen: string[] = [];
-    const query = jest.fn(async (sqlText: string) => {
-      seen.push(sqlText);
-      if (!sqlText.startsWith('UPDATE auth.user_identities')) return { rows: [], rowCount: 0 };
-      // Sem o `+ 1` (ou com leitura antes do write) o contador não acumula.
-      expect(sqlText).toContain('failed_attempts = failed_attempts + 1');
-      expect(sqlText).toContain('CASE WHEN failed_attempts + 1 >= $2 THEN $3 ELSE status END');
-      expect(sqlText).toContain('RETURNING *');
-      const max = 5 as number;
-      const next = (row.failed_attempts as number) + 1;
-      row = {
-        ...row,
-        failed_attempts: next,
-        status: next >= max ? 'LOCKED' : row.status,
-        locked_until: next >= max ? new Date() : row.locked_until,
-      };
-      return { rows: [row], rowCount: 1 };
-    });
-    const repo = new PgAuthRepository(undefined, { query } as never);
-    const input = { id: 'id-1', max: 5, lockedStatus: 'LOCKED', lockedUntil: new Date() };
+  it('incrementa no statement e deriva o lockout do contador real (SQLite)', async () => {
+    const testDb = await createTestDb();
+    try {
+      await testDb.prisma.authUserIdentity.create({
+        data: { id: 'id-1', email_norm: 'inc@aurum.test', email_display: 'inc@aurum.test' },
+      });
+      const repo = new PrismaAuthRepository(testDb.prisma);
+      const input = { id: 'id-1', max: 5, lockedStatus: 'LOCKED', lockedUntil: new Date() };
 
-    for (let i = 0; i < 5; i++) {
-      const r = await repo.incrementFailedAttempts(input);
-      expect(r.failedAttempts).toBe(i + 1);
+      for (let i = 0; i < 5; i++) {
+        const r = await repo.incrementFailedAttempts(input);
+        expect(r.failedAttempts).toBe(i + 1);
+      }
+      const locked = await repo.incrementFailedAttempts(input);
+      expect(locked.status).toBe('LOCKED');
+      expect(locked.failedAttempts).toBe(6);
+      expect(locked.lockedUntil).toBeTruthy();
+    } finally {
+      await testDb.cleanup();
     }
-    expect((await repo.incrementFailedAttempts(input)).status).toBe('LOCKED');
-    expect(seen).toHaveLength(6);
   });
 });
 

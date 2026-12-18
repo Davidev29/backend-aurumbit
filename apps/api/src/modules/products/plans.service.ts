@@ -1,17 +1,15 @@
 import {
   BadRequestException,
   ConflictException,
-  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Pool, PoolClient } from 'pg';
-import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../common/prisma/prisma.service';
 import { ArchivePlanDto, CreateFeatureDto, CreatePlanDto } from './dto';
-import { PRODUCTS_POOL } from './products-pool.provider';
 
 function isUniqueViolation(e: unknown): boolean {
-  return typeof e === 'object' && e !== null && (e as { code?: string }).code === '23505';
+  return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
 }
 
 export type PlanFeatureView = {
@@ -37,51 +35,71 @@ export type PlanView = {
   features: PlanFeatureView[];
 };
 
-const PLAN_COLS = `p.id, p.code, p.name, p."priceCents", p."billingInterval",
-  p."validFrom", p."validTo", p.status, p."supersededBy", pr.code AS "productCode"`;
+const PLAN_INCLUDE = { product: { select: { code: true } } } as const;
 
-async function loadFeatures(client: Pool | PoolClient, planId: string): Promise<PlanFeatureView[]> {
-  const { rows } = await client.query(
-    `SELECT f.code AS "featureCode", f.name AS "featureName", f.kind,
-            COALESCE(f.channel, 'BOTH') AS channel, f.unit, pf.value
-     FROM plan_features pf JOIN features f ON f.id = pf."featureId"
-     WHERE pf."planId" = $1 ORDER BY f.code ASC`,
-    [planId],
-  );
-  return rows;
+type PlanRow = Prisma.ProductsProductPlanGetPayload<{ include: typeof PLAN_INCLUDE }>;
+
+async function loadFeatures(prisma: PrismaService, planId: string): Promise<PlanFeatureView[]> {
+  const rows = await prisma.productsPlanFeature.findMany({
+    where: { planId },
+    include: { feature: true },
+  });
+  return rows
+    .map((r) => ({
+      featureCode: r.feature.code,
+      featureName: r.feature.name,
+      kind: r.feature.kind,
+      channel: r.feature.channel ?? 'BOTH',
+      unit: r.feature.unit,
+      value: r.value,
+    }))
+    .sort((a, b) => a.featureCode.localeCompare(b.featureCode));
 }
 
-async function toPlanView(
-  client: Pool | PoolClient,
-  row: Record<string, unknown> & { id: string },
-): Promise<PlanView> {
-  return { ...(row as Omit<PlanView, 'features'>), features: await loadFeatures(client, row.id) };
+async function toPlanView(prisma: PrismaService, row: PlanRow): Promise<PlanView> {
+  return {
+    id: row.id,
+    productCode: row.product.code,
+    code: row.code,
+    name: row.name,
+    priceCents: row.priceCents,
+    billingInterval: row.billingInterval,
+    validFrom: row.validFrom,
+    validTo: row.validTo,
+    status: row.status,
+    supersededBy: row.supersededBy,
+    features: await loadFeatures(prisma, row.id),
+  };
 }
 
 @Injectable()
 export class FeaturesService {
-  constructor(@Inject(PRODUCTS_POOL) private readonly pool: Pool) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   async listFeatures(kind?: string): Promise<
     Array<{ code: string; name: string; kind: string; channel: string; unit: string | null }>
   > {
-    const { rows } = await this.pool.query(
-      kind
-        ? `SELECT code, name, kind, COALESCE(channel, 'BOTH') AS channel, unit FROM features WHERE kind = $1 ORDER BY code ASC`
-        : `SELECT code, name, kind, COALESCE(channel, 'BOTH') AS channel, unit FROM features ORDER BY code ASC`,
-      kind ? [kind] : [],
-    );
-    return rows;
+    const rows = await this.prisma.productsFeature.findMany({
+      where: kind ? { kind } : undefined,
+      orderBy: { code: 'asc' },
+      select: { code: true, name: true, kind: true, channel: true, unit: true },
+    });
+    return rows.map((r) => ({ ...r, channel: r.channel ?? 'BOTH' }));
   }
 
   async createFeature(dto: CreateFeatureDto): Promise<{ code: string; kind: string }> {
     try {
-      const { rows } = await this.pool.query(
-        `INSERT INTO features (id, code, name, description, kind, unit, channel, "createdAt")
-         VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, 'BOTH'), now()) RETURNING code, kind`,
-        [randomUUID(), dto.code, dto.name, dto.description ?? null, dto.kind, dto.unit ?? null, dto.channel ?? null],
-      );
-      return rows[0];
+      return await this.prisma.productsFeature.create({
+        data: {
+          code: dto.code,
+          name: dto.name,
+          description: dto.description ?? null,
+          kind: dto.kind,
+          unit: dto.unit ?? null,
+          channel: dto.channel ?? 'BOTH',
+        },
+        select: { code: true, kind: true },
+      });
     } catch (e) {
       if (isUniqueViolation(e)) throw new ConflictException('feature code já existe');
       throw e;
@@ -91,70 +109,62 @@ export class FeaturesService {
 
 @Injectable()
 export class PlansService {
-  constructor(@Inject(PRODUCTS_POOL) private readonly pool: Pool) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   // Catálogo público: por padrão só linhas ACTIVE.
   async listPlans(productCode?: string, status = 'ACTIVE'): Promise<PlanView[]> {
-    const conds: string[] = [];
-    const params: unknown[] = [];
-    if (status !== 'ALL') {
-      conds.push(`p.status = $${params.length + 1}`);
-      params.push(status);
-    }
-    if (productCode) {
-      conds.push(`pr.code = $${params.length + 1}`);
-      params.push(productCode);
-    }
-    const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
-    const { rows } = await this.pool.query(
-      `SELECT ${PLAN_COLS} FROM product_plans p JOIN products pr ON pr.id = p."productId"
-       ${where} ORDER BY pr.code ASC, p.code ASC, p."validFrom" DESC`,
-      params,
+    const rows = await this.prisma.productsProductPlan.findMany({
+      where: {
+        ...(status !== 'ALL' ? { status } : {}),
+        ...(productCode ? { product: { code: productCode } } : {}),
+      },
+      include: PLAN_INCLUDE,
+    });
+    rows.sort(
+      (a, b) =>
+        a.product.code.localeCompare(b.product.code) ||
+        a.code.localeCompare(b.code) ||
+        b.validFrom.getTime() - a.validFrom.getTime(),
     );
-    return Promise.all(rows.map((r) => toPlanView(this.pool, r)));
+    return Promise.all(rows.map((r) => toPlanView(this.prisma, r)));
   }
 
   // Linha vigente: a mais recente com validFrom <= now entre as ACTIVE do code.
   async getPlan(code: string, now = new Date()): Promise<PlanView> {
-    const { rows } = await this.pool.query(
-      `SELECT ${PLAN_COLS} FROM product_plans p JOIN products pr ON pr.id = p."productId"
-       WHERE p.code = $1 AND p.status = 'ACTIVE' AND p."validFrom" <= $2
-       ORDER BY p."validFrom" DESC LIMIT 1`,
-      [code, now.toISOString()],
-    );
-    if (rows.length === 0) throw new NotFoundException(`plan ${code} vigente não encontrado`);
-    return toPlanView(this.pool, rows[0]);
+    const row = await this.prisma.productsProductPlan.findFirst({
+      where: { code, status: 'ACTIVE', validFrom: { lte: now } },
+      orderBy: { validFrom: 'desc' },
+      include: PLAN_INCLUDE,
+    });
+    if (!row) throw new NotFoundException(`plan ${code} vigente não encontrado`);
+    return toPlanView(this.prisma, row);
   }
 
   // Nova linha de catálogo (preço congelado na linha; sem update — imutabilidade).
   async createPlan(dto: CreatePlanDto): Promise<PlanView> {
-    const prod = await this.pool.query(`SELECT id FROM products WHERE code = $1`, [dto.productCode]);
-    if (prod.rows.length === 0) {
-      throw new NotFoundException(`product ${dto.productCode} não encontrado`);
-    }
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      let planId: string;
+    const product = await this.prisma.productsProduct.findUnique({
+      where: { code: dto.productCode },
+      select: { id: true },
+    });
+    if (!product) throw new NotFoundException(`product ${dto.productCode} não encontrado`);
+
+    const planId = await this.prisma.$transaction(async (tx) => {
+      let id: string;
       try {
-        const ins = await client.query(
-          `INSERT INTO product_plans
-             (id, "productId", code, name, "priceCents", "billingInterval",
-              "validFrom", "validTo", status, "createdAt", "updatedAt")
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'DRAFT', now(), now())
-           RETURNING id`,
-          [
-            randomUUID(),
-            prod.rows[0].id,
-            dto.code,
-            dto.name,
-            dto.priceCents,
-            dto.billingInterval,
-            dto.validFrom,
-            dto.validTo ?? null,
-          ],
-        );
-        planId = ins.rows[0].id as string;
+        const created = await tx.productsProductPlan.create({
+          data: {
+            productId: product.id,
+            code: dto.code,
+            name: dto.name,
+            priceCents: dto.priceCents,
+            billingInterval: dto.billingInterval,
+            validFrom: new Date(dto.validFrom),
+            validTo: dto.validTo ? new Date(dto.validTo) : null,
+            status: 'DRAFT',
+          },
+          select: { id: true },
+        });
+        id = created.id;
       } catch (e) {
         if (isUniqueViolation(e)) {
           throw new ConflictException('plan (code + valid_from) já existe — crie nova vigência');
@@ -162,67 +172,57 @@ export class PlansService {
         throw e;
       }
       for (const f of dto.features ?? []) {
-        const feat = await client.query(`SELECT id FROM features WHERE code = $1`, [f.featureCode]);
-        if (feat.rows.length === 0) {
-          throw new BadRequestException(`feature ${f.featureCode} não existe`);
-        }
-        await client.query(
-          `INSERT INTO plan_features ("planId", "featureId", value, "createdAt")
-           VALUES ($1, $2, $3, now())`,
-          [planId, feat.rows[0].id, f.value ?? null],
-        );
+        const feat = await tx.productsFeature.findUnique({
+          where: { code: f.featureCode },
+          select: { id: true },
+        });
+        if (!feat) throw new BadRequestException(`feature ${f.featureCode} não existe`);
+        await tx.productsPlanFeature.create({
+          data: { planId: id, featureId: feat.id, value: f.value ?? null },
+        });
       }
-      await client.query('COMMIT');
-      const view = await client.query(
-        `SELECT ${PLAN_COLS} FROM product_plans p JOIN products pr ON pr.id = p."productId"
-         WHERE p.id = $1`,
-        [planId],
-      );
-      return toPlanView(this.pool, view.rows[0]);
-    } catch (e) {
-      await client.query('ROLLBACK');
-      throw e;
-    } finally {
-      client.release();
-    }
+      return id;
+    });
+
+    const row = await this.prisma.productsProductPlan.findUniqueOrThrow({
+      where: { id: planId },
+      include: PLAN_INCLUDE,
+    });
+    return toPlanView(this.prisma, row);
   }
 
   async archivePlan(id: string, dto: ArchivePlanDto): Promise<{ id: string; status: string }> {
     if (dto.supersededBy) {
-      const succ = await this.pool.query(`SELECT id FROM product_plans WHERE id = $1`, [
-        dto.supersededBy,
-      ]);
-      if (succ.rows.length === 0) throw new NotFoundException('plan sucessor não encontrado');
+      const succ = await this.prisma.productsProductPlan.findUnique({
+        where: { id: dto.supersededBy },
+        select: { id: true },
+      });
+      if (!succ) throw new NotFoundException('plan sucessor não encontrado');
     }
-    const { rows } = await this.pool.query(
-      `UPDATE product_plans SET status = 'ARCHIVED', "supersededBy" = COALESCE($2, "supersededBy"),
-        "updatedAt" = now()
-       WHERE id = $1 AND status <> 'ARCHIVED' RETURNING id, status`,
-      [id, dto.supersededBy ?? null],
-    );
-    if (rows.length === 0) throw new NotFoundException(`plan ${id} não encontrado ou já arquivado`);
-    return rows[0];
+    const out = await this.prisma.productsProductPlan.updateMany({
+      where: { id, status: { not: 'ARCHIVED' } },
+      data: { status: 'ARCHIVED', ...(dto.supersededBy ? { supersededBy: dto.supersededBy } : {}) },
+    });
+    if (out.count === 0) throw new NotFoundException(`plan ${id} não encontrado ou já arquivado`);
+    return { id, status: 'ARCHIVED' };
   }
 
   // Ativa linha DRAFT (fluxo BFF: create → archive anterior → activate nova).
   // Idempotente: ACTIVE → ACTIVE responde a linha sem erro.
   async activatePlan(id: string): Promise<PlanView> {
-    const { rows } = await this.pool.query(
-      `UPDATE product_plans SET status = 'ACTIVE', "updatedAt" = now()
-       WHERE id = $1 AND status <> 'ARCHIVED'
-       RETURNING id`,
-      [id],
-    );
-    if (rows.length === 0) {
-      const exists = await this.pool.query(`SELECT id FROM product_plans WHERE id = $1`, [id]);
-      if (exists.rows.length === 0) throw new NotFoundException(`plan ${id} não encontrado`);
+    const out = await this.prisma.productsProductPlan.updateMany({
+      where: { id, status: { not: 'ARCHIVED' } },
+      data: { status: 'ACTIVE' },
+    });
+    if (out.count === 0) {
+      const exists = await this.prisma.productsProductPlan.findUnique({ where: { id }, select: { id: true } });
+      if (!exists) throw new NotFoundException(`plan ${id} não encontrado`);
       throw new ConflictException(`plan ${id} arquivado não pode ser reativado`);
     }
-    const view = await this.pool.query(
-      `SELECT ${PLAN_COLS} FROM product_plans p JOIN products pr ON pr.id = p."productId"
-       WHERE p.id = $1`,
-      [id],
-    );
-    return toPlanView(this.pool, view.rows[0]);
+    const row = await this.prisma.productsProductPlan.findUniqueOrThrow({
+      where: { id },
+      include: PLAN_INCLUDE,
+    });
+    return toPlanView(this.prisma, row);
   }
 }

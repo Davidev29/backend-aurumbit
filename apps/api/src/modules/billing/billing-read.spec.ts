@@ -1,179 +1,209 @@
 import { NotFoundException } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
+import { createTestDb, type TestDb } from '../../common/testing/sqlite-test-db';
 import { BillingService } from './billing.service';
 
-// Leituras paginadas do Billing (aditivo): pool PG mockado (sem banco).
-// Convenção do mock: responde por prefixo/conteúdo do SQL
-// (mesmo padrão de billing.service.spec.ts).
+// Leituras paginadas do Billing: integração real com SQLite (Prisma), sem mock.
+jest.setTimeout(30_000);
 
-type Handler = (sql: string, params?: unknown[]) => { rows: Record<string, unknown>[] };
+describe('BillingService leituras (SQLite real)', () => {
+  let db: TestDb;
+  let svc: BillingService;
 
-function mockPool(handler: Handler) {
-  const queries: Array<{ sql: string; params?: unknown[] }> = [];
-  const q = async (sql: string, params?: unknown[]) => {
-    queries.push({ sql, params });
-    const out = handler(sql, params);
-    return { rows: out.rows as never[], rowCount: 1 };
-  };
-  const client = { query: q, release: jest.fn() };
-  const pool = { query: q, connect: jest.fn(async () => client) };
-  return { pool, queries };
-}
-
-function invoiceRow(over: Record<string, unknown> = {}, i = 0) {
-  return {
-    id: `inv-${i}`,
-    number: `INV-2026-00000${i}`,
-    customerId: 'cust-1',
-    subscriptionId: null,
-    orderId: null,
-    asaasInvoiceId: null,
-    status: 'DRAFT',
-    amountCents: 1000,
-    discountCents: 0,
-    fineCents: 0,
-    interestCents: 0,
-    dueDate: new Date('2026-11-10T00:00:00Z'),
-    paidAt: null,
-    idempotencyKey: `inv-key-${i}`,
-    createdAt: new Date('2026-10-01T00:00:00Z'),
-    updatedAt: new Date('2026-10-01T00:00:00Z'),
-    ...over,
-  };
-}
-
-function subRow(over: Record<string, unknown> = {}, i = 0) {
-  return {
-    id: `sub-${i}`,
-    customerId: 'cust-1',
-    asaasSubscriptionId: null,
-    status: 'DRAFT',
-    planRef: null,
-    idempotencyKey: `sub-key-${i}`,
-    currentPeriodStart: null,
-    currentPeriodEnd: null,
-    canceledAt: null,
-    createdAt: new Date('2026-10-01T00:00:00Z'),
-    updatedAt: new Date('2026-10-01T00:00:00Z'),
-    ...over,
-  };
-}
-
-describe('BillingService.listInvoices', () => {
-  it('lista vazia → { data: [], meta: { nextCursor: null, limit } }', async () => {
-    const { pool, queries } = mockPool(() => ({ rows: [] }));
-    const svc = new BillingService(pool as never);
-    const out = await svc.listInvoices({});
-    expect(out).toEqual({ data: [], meta: { nextCursor: null, limit: 20 } });
-    const sel = queries.find((x) => x.sql.includes('FROM invoices'));
-    expect(sel?.sql).toContain('ORDER BY "createdAt", id');
-    expect(sel?.params?.[sel.params.length - 1]).toBe(21); // limit+1 (sonda de próxima página)
+  beforeAll(async () => {
+    db = await createTestDb();
+    svc = new BillingService(db.prisma);
   });
 
-  it('aplica filtros status + due_from/due_to como params (sem dump sem limite)', async () => {
-    const { pool, queries } = mockPool(() => ({ rows: [invoiceRow()] }));
-    const svc = new BillingService(pool as never);
-    const out = await svc.listInvoices({ status: 'PENDING', dueFrom: '2026-11-01', dueTo: '2026-11-30', limit: 5 });
-    expect(out.data).toHaveLength(1);
-    expect(out.meta).toEqual({ nextCursor: null, limit: 5 });
-    const sel = queries.find((x) => x.sql.includes('FROM invoices'));
-    expect(sel?.sql).toContain('status = $1');
-    expect(sel?.sql).toContain('"dueDate" >= $2');
-    expect(sel?.sql).toContain('"dueDate" <= $3');
-    expect(sel?.params).toEqual(['PENDING', '2026-11-01', '2026-11-30', 6]);
+  afterAll(async () => {
+    await db.cleanup();
   });
 
-  it('cursor = id opaco: ancora no (createdAt,id) e filtra tupla; nextCursor = último id', async () => {
-    const anchor = { createdAt: new Date('2026-10-02T00:00:00Z'), id: 'inv-9' };
-    const page = [invoiceRow({ id: 'inv-10' }, 10), invoiceRow({ id: 'inv-11' }, 11)];
-    const { pool, queries } = mockPool((sql, params) => {
-      if (sql.includes('SELECT "createdAt", id FROM invoices WHERE id = $1')) return { rows: [anchor] };
-      if (sql.includes('FROM invoices')) {
-        // Só a chamada com cursor carrega âncora (params [createdAt, id, limit+1]);
-        // a primeira chamada (só limit) pula as asserções de âncora.
-        if (params && params.length > 1) {
-          expect(params?.[0]).toBe(anchor.createdAt);
-          expect(params?.[1]).toBe('inv-9');
-        }
-        return { rows: page };
-      }
-      return { rows: [] };
+  beforeEach(async () => {
+    await db.prisma.billingRefund.deleteMany();
+    await db.prisma.billingPayment.deleteMany();
+    await db.prisma.billingInvoice.deleteMany();
+    await db.prisma.billingSubscription.deleteMany();
+    await db.prisma.billingCustomer.deleteMany();
+  });
+
+  async function seedCustomer() {
+    return db.prisma.billingCustomer.create({
+      data: { userId: `user-${Math.random().toString(16).slice(2)}` },
     });
-    const svc = new BillingService(pool as never);
-    const out = await svc.listInvoices({ limit: 1 });
-    // 2 linhas p/ limit 1 → hasMore: corta p/ 1 e nextCursor = id do último da página
-    void out;
-    const out2 = await svc.listInvoices({ limit: 1, cursor: 'inv-9' });
-    expect(out2.data).toHaveLength(1);
-    expect(out2.meta).toEqual({ nextCursor: 'inv-10', limit: 1 });
-    expect(queries.some((x) => x.sql.includes('(("createdAt", id) > ('))).toBe(true);
-    expect(queries.some((x) => /\bOFFSET\b/i.test(x.sql))).toBe(false); // nunca offset
-  });
+  }
 
-  it('teto 100: limit acima é grampeado', async () => {
-    const { pool, queries } = mockPool(() => ({ rows: [] }));
-    const svc = new BillingService(pool as never);
-    const out = await svc.listInvoices({ limit: 5000 });
-    expect(out.meta.limit).toBe(100);
-    const sel = queries.find((x) => x.sql.includes('FROM invoices'));
-    expect(sel?.params?.[sel.params.length - 1]).toBe(101);
-  });
-});
-
-describe('BillingService.listSubscriptions', () => {
-  it('lista vazia → envelope com nextCursor null', async () => {
-    const { pool } = mockPool(() => ({ rows: [] }));
-    const svc = new BillingService(pool as never);
-    await expect(svc.listSubscriptions({})).resolves.toEqual({ data: [], meta: { nextCursor: null, limit: 20 } });
-  });
-
-  it('filtro status + cursor opaco (sem offset)', async () => {
-    const anchor = { createdAt: new Date('2026-10-02T00:00:00Z'), id: 'sub-9' };
-    const { pool, queries } = mockPool((sql) => {
-      if (sql.includes('SELECT "createdAt", id FROM subscriptions WHERE id = $1')) return { rows: [anchor] };
-      if (sql.includes('FROM subscriptions')) return { rows: [subRow(), subRow({}, 1)] };
-      return { rows: [] };
+  async function seedInvoice(over: Partial<Prisma.BillingInvoiceUncheckedCreateInput> = {}) {
+    const customerId = over.customerId ?? (await seedCustomer()).id;
+    const id = over.id ?? `inv-${Math.random().toString(16).slice(2)}`;
+    return db.prisma.billingInvoice.create({
+      data: {
+        id,
+        number: `INV-2026-${id.slice(-6).padStart(6, '0')}`,
+        customerId,
+        status: 'DRAFT',
+        amountCents: 1000,
+        dueDate: new Date('2026-11-10T00:00:00Z'),
+        createdAt: new Date('2026-10-01T00:00:00Z'),
+        ...over,
+      },
     });
-    const svc = new BillingService(pool as never);
-    const out = await svc.listSubscriptions({ status: 'ACTIVE', limit: 1, cursor: 'sub-9' });
-    expect(out.data).toHaveLength(1);
-    expect(out.meta.nextCursor).toBe('sub-0');
-    const sel = queries.find((x) => x.sql.includes('FROM subscriptions') && x.sql.includes('ORDER BY'));
-    expect(sel?.sql).toContain('subscriptions.status = $1');
-    expect(sel?.sql).toContain('((subscriptions."createdAt", subscriptions.id) > (');
-    expect(queries.some((x) => /\bOFFSET\b/i.test(x.sql))).toBe(false);
-  });
-});
+  }
 
-describe('BillingService.listInvoicePayments', () => {
-  it('fatura inexistente → 404 sem PII', async () => {
-    const { pool } = mockPool(() => ({ rows: [] }));
-    const svc = new BillingService(pool as never);
-    const err = await svc.listInvoicePayments('inv-ausente').catch((e) => e);
-    expect(err).toBeInstanceOf(NotFoundException);
-    expect(String((err as Error).message)).not.toMatch(/cpf|cnpj|email/i);
-  });
-
-  it('fatura sem payments → [] honesto', async () => {
-    const { pool } = mockPool((sql) => {
-      if (sql.includes('FROM invoices WHERE id')) return { rows: [invoiceRow()] };
-      if (sql.includes('FROM payments')) return { rows: [] };
-      return { rows: [] };
+  async function seedSubscription(over: Partial<Prisma.BillingSubscriptionUncheckedCreateInput> = {}) {
+    const customerId = over.customerId ?? (await seedCustomer()).id;
+    const id = over.id ?? `sub-${Math.random().toString(16).slice(2)}`;
+    return db.prisma.billingSubscription.create({
+      data: {
+        id,
+        customerId,
+        status: 'DRAFT',
+        idempotencyKey: `sub-key-${id}`,
+        createdAt: new Date('2026-10-01T00:00:00Z'),
+        ...over,
+      },
     });
-    const svc = new BillingService(pool as never);
-    await expect(svc.listInvoicePayments('inv-0')).resolves.toEqual([]);
+  }
+
+  describe('listInvoices', () => {
+    it('lista vazia → { data: [], meta: { nextCursor: null, limit } }', async () => {
+      await expect(svc.listInvoices({})).resolves.toEqual({
+        data: [],
+        meta: { nextCursor: null, limit: 20 },
+      });
+    });
+
+    it('aplica filtros status + dueFrom/dueTo', async () => {
+      await seedInvoice({ id: 'inv-alvo', status: 'PENDING', dueDate: new Date('2026-11-10T00:00:00Z') });
+      await seedInvoice({ id: 'inv-fora', status: 'PAID', dueDate: new Date('2026-11-20T00:00:00Z') });
+      await seedInvoice({ id: 'inv-depois', status: 'PENDING', dueDate: new Date('2026-12-01T00:00:00Z') });
+
+      const out = await svc.listInvoices({
+        status: 'PENDING',
+        dueFrom: '2026-11-01',
+        dueTo: '2026-11-30',
+        limit: 5,
+      });
+      expect((out.data as Array<{ id: string }>).map((r) => r.id)).toEqual(['inv-alvo']);
+      expect(out.meta).toEqual({ nextCursor: null, limit: 5 });
+    });
+
+    it('cursor = id opaco: keyset (createdAt,id), sem offset; sonda limit+1 ancora nextCursor', async () => {
+      const at = new Date('2026-10-02T00:00:00Z');
+      await seedInvoice({ id: 'inv-a', createdAt: at });
+      await seedInvoice({ id: 'inv-b', createdAt: at });
+      await seedInvoice({ id: 'inv-c', createdAt: new Date('2026-10-03T00:00:00Z') });
+
+      const all = await svc.listInvoices({ limit: 5000, cursor: 'inv-a' });
+      expect(all.meta.limit).toBe(100);
+      expect((all.data as Array<{ id: string }>).map((r) => r.id)).toEqual(['inv-b', 'inv-c']);
+      expect(all.meta.nextCursor).toBeNull();
+
+      const page = await svc.listInvoices({ limit: 1, cursor: 'inv-a' });
+      expect((page.data as Array<{ id: string }>).map((r) => r.id)).toEqual(['inv-b']);
+      expect(page.meta).toEqual({ nextCursor: 'inv-b', limit: 1 });
+    });
+
+    it('cursor desconhecido recomeça do início', async () => {
+      await seedInvoice({ id: 'inv-1' });
+      const out = await svc.listInvoices({ cursor: 'inv-fantasma' });
+      expect(out.data).toHaveLength(1);
+      expect(out.meta.nextCursor).toBeNull();
+    });
+
+    it('teto 100: limit acima é grampeado', async () => {
+      const out = await svc.listInvoices({ limit: 5000 });
+      expect(out.meta.limit).toBe(100);
+    });
   });
 
-  it('retorna payments da fatura com teto (sem dump)', async () => {
-    const pay = { id: 'pay-1', invoiceId: 'inv-0', status: 'PENDING' };
-    const { pool, queries } = mockPool((sql) => {
-      if (sql.includes('FROM invoices WHERE id')) return { rows: [invoiceRow()] };
-      if (sql.includes('FROM payments')) return { rows: [pay] };
-      return { rows: [] };
+  describe('listSubscriptions', () => {
+    it('lista vazia → envelope com nextCursor null', async () => {
+      await expect(svc.listSubscriptions({})).resolves.toEqual({
+        data: [],
+        meta: { nextCursor: null, limit: 20 },
+      });
     });
-    const svc = new BillingService(pool as never);
-    const out = await svc.listInvoicePayments('inv-0');
-    expect(out).toEqual([pay]);
-    const sel = queries.find((x) => x.sql.includes('FROM payments'));
-    expect(sel?.sql).toContain('LIMIT 100');
+
+    it('filtro status + cursor opaco + última fatura enriquecida', async () => {
+      const customer = await seedCustomer();
+      const t1 = new Date('2026-10-02T00:00:00Z');
+      const t2 = new Date('2026-10-03T00:00:00Z');
+      const t3 = new Date('2026-10-04T00:00:00Z');
+      const subA = await seedSubscription({ id: 'sub-a', customerId: customer.id, status: 'ACTIVE', createdAt: t1 });
+      await seedSubscription({ id: 'sub-b', customerId: customer.id, status: 'ACTIVE', createdAt: t2 });
+      await seedSubscription({ id: 'sub-d', customerId: customer.id, status: 'ACTIVE', createdAt: t3 });
+      await seedSubscription({
+        id: 'sub-c',
+        customerId: customer.id,
+        status: 'CANCELLED',
+        createdAt: new Date('2026-10-05T00:00:00Z'),
+      });
+      await seedInvoice({
+        customerId: customer.id,
+        subscriptionId: subA.id,
+        amountCents: 4242,
+        dueDate: new Date('2026-11-30T00:00:00Z'),
+        createdAt: new Date('2026-10-05T00:00:00Z'),
+      });
+
+      const page = await svc.listSubscriptions({ status: 'ACTIVE', limit: 1, cursor: 'sub-a' });
+      expect((page.data as Array<{ id: string }>).map((r) => r.id)).toEqual(['sub-b']);
+      expect(page.meta).toEqual({ nextCursor: 'sub-b', limit: 1 });
+
+      const fromStart = await svc.listSubscriptions({ status: 'ACTIVE' });
+      const rows = fromStart.data as Array<Record<string, unknown>>;
+      expect(rows.map((r) => r.id)).toEqual(['sub-a', 'sub-b', 'sub-d']);
+      expect(rows[0]).toMatchObject({
+        lastInvoiceAmountCents: 4242,
+        lastInvoiceDueDate: new Date('2026-11-30T00:00:00Z'),
+      });
+      expect(rows[1]).toMatchObject({ lastInvoiceAmountCents: null, lastInvoiceDueDate: null });
+    });
+  });
+
+  describe('listInvoicePayments', () => {
+    it('fatura inexistente → 404 sem PII', async () => {
+      const err = await svc.listInvoicePayments('inv-ausente').catch((e) => e);
+      expect(err).toBeInstanceOf(NotFoundException);
+      expect(String((err as Error).message)).not.toMatch(/cpf|cnpj|email/i);
+    });
+
+    it('fatura sem payments → [] honesto', async () => {
+      const inv = await seedInvoice();
+      await expect(svc.listInvoicePayments(inv.id)).resolves.toEqual([]);
+    });
+
+    it('retorna payments da fatura ordenados por (createdAt,id)', async () => {
+      const inv = await seedInvoice();
+      await db.prisma.billingPayment.createMany({
+        data: [
+          {
+            id: 'pay-2',
+            provider: 'ASAAS',
+            externalId: 'ext-2',
+            customerId: 'cust-1',
+            invoiceId: inv.id,
+            amountCents: 200,
+            idempotencyKey: 'k-2',
+            status: 'PENDING',
+            createdAt: new Date('2026-10-02T00:00:00Z'),
+          },
+          {
+            id: 'pay-1',
+            provider: 'ASAAS',
+            externalId: 'ext-1',
+            customerId: 'cust-1',
+            invoiceId: inv.id,
+            amountCents: 100,
+            idempotencyKey: 'k-1',
+            status: 'CONFIRMED',
+            createdAt: new Date('2026-10-01T00:00:00Z'),
+          },
+        ],
+      });
+      const out = await svc.listInvoicePayments(inv.id);
+      expect(out.map((p) => p.id)).toEqual(['pay-1', 'pay-2']);
+    });
   });
 });

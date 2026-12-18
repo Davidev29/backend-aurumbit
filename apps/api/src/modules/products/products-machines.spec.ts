@@ -1,25 +1,27 @@
+import { createTestDb, type TestDb } from '../../common/testing/sqlite-test-db';
 import { ProductsService } from './products.service';
 
-describe('ProductsService machinesAllowed + images', () => {
-  it('create/list/get retornam machinesAllowed; get inclui images com url', async () => {
-    const query = jest.fn();
-    const svc = new ProductsService({ query } as unknown as never);
+jest.setTimeout(30_000);
 
-    query.mockResolvedValueOnce({
-      rows: [
-        {
-          id: 'p1',
-          code: 'AURUM_X',
-          name: 'Aurum X',
-          slug: 'aurum-x',
-          description: null,
-          status: 'ACTIVE',
-          machinesAllowed: 7,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        },
-      ],
-    });
+describe('ProductsService machinesAllowed + images (SQLite real)', () => {
+  let db: TestDb;
+  let svc: ProductsService;
+
+  beforeAll(async () => {
+    db = await createTestDb();
+  });
+
+  afterAll(async () => {
+    await db.cleanup();
+  });
+
+  beforeEach(async () => {
+    await db.prisma.productsProductImage.deleteMany();
+    await db.prisma.productsProduct.deleteMany();
+    svc = new ProductsService(db.prisma);
+  });
+
+  it('create/list/get retornam machinesAllowed; get inclui images com url', async () => {
     const created = await svc.createProduct({
       code: 'AURUM_X',
       name: 'Aurum X',
@@ -27,40 +29,29 @@ describe('ProductsService machinesAllowed + images', () => {
       machinesAllowed: 7,
     });
     expect(created.machinesAllowed).toBe(7);
-    // INSERT leva machines_allowed (default 3 via COALESCE quando omitido).
-    expect(String(query.mock.calls[0][0])).toContain('machines_allowed');
 
-    query.mockResolvedValueOnce({ rows: [{ ...created }] });
     const listed = await svc.listProducts();
+    expect(listed.map((p) => p.code)).toEqual(['AURUM_X']);
     expect(listed[0].machinesAllowed).toBe(7);
 
-    query
-      .mockResolvedValueOnce({ rows: [{ ...created }] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({
-        rows: [
-          {
-            id: 'img-1',
-            filename: 'u.png',
-            originalName: 'u.png',
-            mime: 'image/png',
-            size_bytes: 12,
-            createdAt: new Date('2026-10-11T00:00:00.000Z'),
-          },
-        ],
-      });
-    const detail = await svc.getProduct('AURUM_X');
-    expect(detail.machinesAllowed).toBe(7);
-    expect(detail.images).toEqual([
-      {
-        id: 'img-1',
+    await db.prisma.productsProductImage.create({
+      data: {
+        productId: created.id,
         filename: 'u.png',
         originalName: 'u.png',
         mime: 'image/png',
-        size: 12,
-        url: '/v1/product-images/u.png',
-        createdAt: new Date('2026-10-11T00:00:00.000Z'),
+        sizeBytes: 12,
       },
-    ]);
+    });
+    const detail = await svc.getProduct('AURUM_X');
+    expect(detail.machinesAllowed).toBe(7);
+    expect(detail.images).toHaveLength(1);
+    expect(detail.images[0]).toMatchObject({
+      filename: 'u.png',
+      originalName: 'u.png',
+      mime: 'image/png',
+      size: 12,
+      url: '/v1/product-images/u.png',
+    });
   });
 });

@@ -75,7 +75,7 @@ describe('factories no driver memory (dev/test)', () => {
   });
 
   it('retenção: sem repeat na fila (agendamento local via RETENTION_CRON_ENABLED)', async () => {
-    const cron = new RetentionCron();
+    const cron = new RetentionCron({} as never); // registerRepeats não toca no banco
     await expect(cron.registerRepeats()).resolves.toMatchObject({
       registered: false,
       queue: 'retention.daily',

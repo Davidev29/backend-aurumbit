@@ -1,4 +1,5 @@
-import { LicensingSyncService, SqlRunner } from './sync.service';
+import { createTestDb, type TestDb } from '../../common/testing/sqlite-test-db';
+import { LicensingSyncService } from './sync.service';
 import {
   CascadeInput,
   cascadeEventId,
@@ -10,6 +11,8 @@ import {
   parseLicenseEnvelope,
   planRevocationCascade,
 } from './sync.transitions';
+
+jest.setTimeout(30_000);
 
 const NOW = new Date('2026-10-10T12:00:00.000Z');
 
@@ -203,141 +206,161 @@ describe('planRevocationCascade (puro)', () => {
   });
 });
 
-// --- Fake infra p/ testes de serviço (sem banco externo) ---
+// --- Integração com SQLite real (serviço) ---
 
-function makeFakeDb(overrides: { infoSchemaRows?: Array<Record<string, unknown>> } = {}): SqlRunner & {
-  calls: Array<{ sql: string; params?: unknown[] }>;
-  state: { outbox: Set<string>; upserts: number; updates: number };
-} {
-  const fake = {
-    calls: [] as Array<{ sql: string; params?: unknown[] }>,
-    state: { outbox: new Set<string>(), upserts: 0, updates: 0 },
-    async query(sql: string, params?: unknown[]): Promise<{ rowCount: number | null; rows: Array<Record<string, unknown>> }> {
-      fake.calls.push({ sql, params });
-      if (sql.includes('information_schema')) {
-        return { rowCount: overrides.infoSchemaRows?.length ?? 0, rows: overrides.infoSchemaRows ?? [] };
-      }
-      if (sql.includes('outbox_events')) {
-        const id = String(params?.[0]);
-        if (fake.state.outbox.has(id)) return { rowCount: 0, rows: [] };
-        fake.state.outbox.add(id);
-        return { rowCount: 1, rows: [] };
-      }
-      if (sql.includes('INSERT INTO entitlements')) {
-        fake.state.upserts += 1;
-        return { rowCount: 1, rows: [{ id: 'ent-1', status: params?.[8] }] };
-      }
-      if (sql.includes('UPDATE entitlements') || sql.includes('UPDATE contracts') || sql.includes('UPDATE contract_items') || sql.includes('UPDATE licenses') || sql.includes('INSERT INTO access_adjustments')) {
-        fake.state.updates += 1;
-        return { rowCount: 1, rows: [] };
-      }
-      return { rowCount: 0, rows: [] };
-    },
-  };
-  return fake;
-}
+describe('LicensingSyncService (SQLite real)', () => {
+  let db: TestDb;
 
-function makeFakeCache(): { invalidated: string[][]; invalidate(keys: string[]): Promise<number> } {
-  return {
-    invalidated: [],
-    async invalidate(keys: string[]): Promise<number> {
-      this.invalidated.push(keys);
-      return keys.length;
-    },
-  };
-}
+  beforeAll(async () => {
+    db = await createTestDb();
+  });
+  afterAll(async () => {
+    await db.cleanup();
+  });
+  beforeEach(async () => {
+    await db.prisma.accessEntitlement.deleteMany();
+    await db.prisma.accessOutboxEvent.deleteMany();
+    await db.prisma.accessContract.deleteMany();
+    await db.prisma.accessAccessAdjustment.deleteMany();
+    await db.prisma.licensingLicense.deleteMany();
+    await db.prisma.licensingOutboxEvent.deleteMany();
+  });
 
-describe('LicensingSyncService.handleEnvelope (idempotência)', () => {
+  function makeFakeCache(): { invalidated: string[][]; invalidate(keys: string[]): Promise<number> } {
+    return {
+      invalidated: [],
+      async invalidate(keys: string[]): Promise<number> {
+        this.invalidated.push(keys);
+        return keys.length;
+      },
+    };
+  }
+
   it('replay do mesmo eventId não duplica upsert/outbox/cache', async () => {
-    const db = makeFakeDb();
     const cache = makeFakeCache();
-    const svc = new LicensingSyncService(db).withCache(cache);
+    const svc = new LicensingSyncService(db.prisma).withCache(cache);
     const raw = issued();
 
     const first = await svc.handleEnvelope(raw, NOW);
     expect(first.duplicate).toBe(false);
     if (first.duplicate === false) {
-      expect(first.entitlements).toEqual(['ent-1']);
+      expect(first.entitlements).toHaveLength(1);
       expect(first.invalidated).toContain('access:check:v1:CUSTOMER:cust-1:prod-1:F1:WEB');
       expect(first.invalidated).toContain('access:check:v1:CUSTOMER:cust-1:prod-1:F1:DESKTOP');
       expect(first.invalidated).toContain('access:check:v1:CUSTOMER:cust-1:prod-1:F1:ANY');
       expect(first.invalidated).toContain('access:cust-1:prod-1:F1');
       expect(first.outbox).toBe(true);
     }
-    expect(db.state.upserts).toBe(1);
+    expect(await db.prisma.accessEntitlement.count()).toBe(1);
+    expect(await db.prisma.accessOutboxEvent.count()).toBe(2);
 
     const second = await svc.handleEnvelope(raw, NOW);
     expect(second).toMatchObject({ duplicate: true, eventId: 'evt-issued-0001' });
-    expect(db.state.upserts).toBe(1); // sem reescrita
+    expect(await db.prisma.accessEntitlement.count()).toBe(1); // sem reescrita
     expect(cache.invalidated).toHaveLength(1); // sem reinvalidação
   });
 
   it('upsert nunca regride REVOKED (fora de ordem)', async () => {
-    const db = makeFakeDb();
-    const svc = new LicensingSyncService(db).withCache(makeFakeCache());
-    const raw = { ...issued(), topic: 'licensing.license.renewed.v1', eventId: 'evt-renewed-99' };
-    await svc.handleEnvelope(raw, NOW);
-    const upsert = db.calls.find((c) => c.sql.includes('INSERT INTO entitlements'));
-    expect(upsert?.sql).toContain(`WHEN entitlements.status = 'REVOKED' THEN 'REVOKED'`);
+    const svc = new LicensingSyncService(db.prisma).withCache(makeFakeCache());
+    await svc.handleEnvelope(issued(), NOW);
+    await db.prisma.accessEntitlement.updateMany({ data: { status: 'REVOKED' } });
+
+    await svc.handleEnvelope({ ...issued(), topic: 'licensing.license.renewed.v1', eventId: 'evt-renewed-99' }, NOW);
+
+    expect((await db.prisma.accessEntitlement.findFirstOrThrow()).status).toBe('REVOKED');
   });
 
   it('suspend aplica só sobre ACTIVE/GRACE/SUSPENDED (não congela EXPIRED)', async () => {
-    const db = makeFakeDb();
-    const svc = new LicensingSyncService(db).withCache(makeFakeCache());
+    const svc = new LicensingSyncService(db.prisma).withCache(makeFakeCache());
+    await svc.handleEnvelope(issued(), NOW);
+    await db.prisma.accessEntitlement.updateMany({ data: { status: 'EXPIRED' } });
+
     await svc.handleEnvelope({ ...issued(), topic: 'licensing.license.suspended.v1', eventId: 'evt-susp-0077' }, NOW);
-    const upd = db.calls.find((c) => c.sql.includes('UPDATE entitlements'));
-    expect(upd?.sql).toContain(`status IN ('ACTIVE', 'GRACE', 'SUSPENDED')`);
+
+    expect((await db.prisma.accessEntitlement.findFirstOrThrow()).status).toBe('EXPIRED');
   });
 
   it('device-linked sem owner/product vira no-op consumido (sem efeito)', async () => {
-    const db = makeFakeDb();
-    const svc = new LicensingSyncService(db).withCache(makeFakeCache());
-    const r = await svc.handleEnvelope({
-      eventId: 'evt-devlink-1', topic: 'licensing.device.linked.v1', version: 1,
-      occurredAt: NOW.toISOString(), payload: { licenseId: 'lic-1' },
-    }, NOW);
+    const svc = new LicensingSyncService(db.prisma).withCache(makeFakeCache());
+    const r = await svc.handleEnvelope(
+      {
+        eventId: 'evt-devlink-1',
+        topic: 'licensing.device.linked.v1',
+        version: 1,
+        occurredAt: NOW.toISOString(),
+        payload: { licenseId: 'lic-1' },
+      },
+      NOW,
+    );
     expect(r.duplicate).toBe(false);
     if (r.duplicate === false) {
       expect(r.entitlements).toEqual([]);
       expect(r.invalidated).toEqual([]);
     }
+    expect(await db.prisma.accessEntitlement.count()).toBe(0);
   });
-});
 
-describe('LicensingSyncService.executeCascade', () => {
-  it('sem licensingDb: licença pendente com token_version calculado', async () => {
-    const db = makeFakeDb();
-    const svc = new LicensingSyncService(db).withCache(makeFakeCache());
-    const r = await svc.executeCascade(CASCADE);
-    expect(r.contract).toBe('CANCELLED');
-    expect(r.itemsCancelled).toBe(1);
-    expect(r.entitlementsRevoked).toBe(1);
-    expect(r.license).toMatchObject({ applied: 0, persisted: false });
-    expect((r.license as { tokenVersions: Record<string, number> }).tokenVersions).toEqual({ 'lic-1': 3 });
-    expect(r.pendingLicensingOutbox).toBe(1);
-  });
-  it('com licensingDb sem coluna token_version: revoga status, não persiste versão', async () => {
-    const db = makeFakeDb();
-    const lic = makeFakeDb(); // information_schema vazio → sem coluna
-    const svc = new LicensingSyncService(db).withCache(makeFakeCache()).withLicensingDb(lic);
-    const r = await svc.executeCascade(CASCADE);
-    expect(lic.calls.some((c) => c.sql.includes('UPDATE licenses SET status'))).toBe(true);
-    expect(lic.calls.some((c) => c.sql.includes('token_version = token_version + 1'))).toBe(false);
-    expect(r.license).toMatchObject({ applied: 1, persisted: false });
-    expect(r.pendingLicensingOutbox).toBe(0);
-  });
-  it('com coluna token_version: bump ++', async () => {
-    const db = makeFakeDb();
-    const lic = makeFakeDb({ infoSchemaRows: [{ '?column?': 1 }] });
-    const svc = new LicensingSyncService(db).withCache(makeFakeCache()).withLicensingDb(lic);
-    const r = await svc.executeCascade(CASCADE);
-    expect(lic.calls.some((c) => c.sql.includes('token_version = token_version + 1'))).toBe(true);
-    expect(r.license).toMatchObject({ applied: 1, persisted: true });
-  });
-  it('contract já CANCELLED não reexecuta UPDATE', async () => {
-    const db = makeFakeDb();
-    const svc = new LicensingSyncService(db).withCache(makeFakeCache());
-    await svc.executeCascade({ ...CASCADE, currentContractStatus: 'CANCELLED', items: [] });
-    expect(db.calls.some((c) => c.sql.includes('UPDATE contracts'))).toBe(false);
+  describe('executeCascade', () => {
+    beforeEach(async () => {
+      await db.prisma.accessContract.create({
+        data: { id: 'ctr-1', ownerType: 'CUSTOMER', ownerId: 'cust-1', status: 'ACTIVE' },
+      });
+      await db.prisma.accessContractItem.create({
+        data: { id: 'it-1', contractId: 'ctr-1', planId: 'plan-1', productId: 'prod-1', unitPriceCents: 100, status: 'ACTIVE' },
+      });
+      await db.prisma.accessEntitlement.create({
+        data: { ownerType: 'CUSTOMER', ownerId: 'cust-1', productId: 'prod-1', featureCode: 'F1', origin: 'LICENSE', originId: 'lic-1', priority: 30, status: 'ACTIVE' },
+      });
+      await db.prisma.licensingLicense.create({
+        data: { id: 'lic-1', ownerType: 'CUSTOMER', ownerId: 'cust-1', productId: 'prod-1', key_hash: 'k1', key_prefix: 'A', key_last4: '0001', status: 'ACTIVE', tokenVersion: 2 },
+      });
+    });
+
+    it('cadeia completa no banco: contract/item/entitlement/licença + token_version + outbox', async () => {
+      const svc = new LicensingSyncService(db.prisma).withCache(makeFakeCache());
+      const r = await svc.executeCascade(CASCADE);
+      expect(r.contract).toBe('CANCELLED');
+      expect(r.itemsCancelled).toBe(1);
+      expect(r.entitlementsRevoked).toBe(1);
+      expect(r.license).toMatchObject({ applied: 1, persisted: true });
+      expect(r.pendingLicensingOutbox).toBe(0);
+      expect((await db.prisma.accessContract.findUniqueOrThrow({ where: { id: 'ctr-1' } })).status).toBe('CANCELLED');
+      expect((await db.prisma.accessContractItem.findUniqueOrThrow({ where: { id: 'it-1' } })).status).toBe('CANCELLED');
+      expect((await db.prisma.accessEntitlement.findFirstOrThrow()).status).toBe('REVOKED');
+      const lic = await db.prisma.licensingLicense.findUniqueOrThrow({ where: { id: 'lic-1' } });
+      expect(lic.status).toBe('REVOKED');
+      expect(lic.tokenVersion).toBe(3);
+      expect(await db.prisma.accessAccessAdjustment.count()).toBe(1);
+      expect(await db.prisma.accessOutboxEvent.count()).toBe(1);
+      expect(await db.prisma.licensingOutboxEvent.count()).toBe(1);
+    });
+
+    it('replay com estado já terminal não duplica outbox, ajuste nem token_version', async () => {
+      const svc = new LicensingSyncService(db.prisma).withCache(makeFakeCache());
+      await svc.executeCascade(CASCADE);
+      const again = await svc.executeCascade({
+        ...CASCADE,
+        currentContractStatus: 'CANCELLED',
+        items: [
+          {
+            ...CASCADE.items[0],
+            currentItemStatus: 'CANCELLED',
+            currentEntitlementStatus: 'REVOKED',
+            currentLicenseStatus: 'REVOKED',
+          },
+        ],
+      });
+      expect(again.license).toMatchObject({ applied: 0 });
+      expect((await db.prisma.licensingLicense.findUniqueOrThrow({ where: { id: 'lic-1' } })).tokenVersion).toBe(3);
+      expect(await db.prisma.accessOutboxEvent.count()).toBe(1);
+      expect(await db.prisma.licensingOutboxEvent.count()).toBe(1);
+      expect(await db.prisma.accessAccessAdjustment.count()).toBe(1);
+    });
+
+    it('contract já CANCELLED não reexecuta UPDATE', async () => {
+      const svc = new LicensingSyncService(db.prisma).withCache(makeFakeCache());
+      await svc.executeCascade({ ...CASCADE, currentContractStatus: 'CANCELLED', items: [] });
+      expect((await db.prisma.accessContract.findUniqueOrThrow({ where: { id: 'ctr-1' } })).status).toBe('ACTIVE');
+    });
   });
 });

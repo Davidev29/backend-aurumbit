@@ -1,14 +1,14 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { PrismaService } from '../../common/prisma/prisma.service';
 import { RetentionMetrics } from './retention.metrics';
 import { RETENTION_QUEUE, allRetentionJobs, type RetentionJobName } from './retention.queues';
-import { runRetentionPolicy, type RetentionPolicyResult, type RetentionSqlRunner } from './retention.service';
+import { runRetentionPolicy, type RetentionDb, type RetentionPolicyResult } from './retention.service';
 
 // Agendador da retenção (Fase 6).
-// - O agendamento é o timer local
-//   abaixo (`RETENTION_CRON_ENABLED=1`), que roda no próprio processo da API.
-// - Execução default é dry-run (`RETENTION_DRY_RUN=0` p/ purge real de 1
-//   batch — TODO wiring com Pools reais por domínio; sem `DATABASE_URL_*`
-//   o tick é no-op registrado, nunca fantasma).
+// - O agendamento é o timer local abaixo (`RETENTION_CRON_ENABLED=1`), que roda
+//   no próprio processo da API.
+// - Execução default é dry-run (`RETENTION_DRY_RUN=0` p/ purge real de 1 batch).
+//   A persistência é o PrismaService/SQLite (schema único).
 // - Sem nova dependência (`@nestjs/schedule` não instalado): timers nativos
 //   com `unref()`; `onModuleInit` só agenda com `RETENTION_CRON_ENABLED=1`
 //   (testes chamam `runDaily` direto — determinístico).
@@ -19,10 +19,6 @@ function isDryRun(): boolean {
   return (process.env.RETENTION_DRY_RUN ?? '1') !== '0';
 }
 
-function nullDb(): RetentionSqlRunner {
-  return { query: async () => ({ rowCount: 0, rows: [{ count: 0 }] }) };
-}
-
 @Injectable()
 export class RetentionCron implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RetentionCron.name);
@@ -30,9 +26,11 @@ export class RetentionCron implements OnModuleInit, OnModuleDestroy {
   private destroyed = false;
   readonly metrics = new RetentionMetrics();
 
+  constructor(private readonly prisma: PrismaService) {}
+
   /** Tick diário de todas as políticas (dry-run default). */
   async runDaily(
-    db: RetentionSqlRunner = nullDb(),
+    db: RetentionDb = this.prisma,
     now: Date = new Date(),
     dryRun = isDryRun(),
   ): Promise<{ results: RetentionPolicyResult[]; dryRun: boolean }> {

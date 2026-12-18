@@ -1,13 +1,12 @@
 import {
   BadRequestException,
   ConflictException,
-  Inject,
   Injectable,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { Pool } from 'pg';
-import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../common/prisma/prisma.service';
 import {
   CreateProductDto,
   CreateVersionDto,
@@ -17,10 +16,13 @@ import {
   ReplaceProductDto,
   UpdateProductDto,
 } from './dto';
-import { PRODUCTS_POOL } from './products-pool.provider';
 
 function isUniqueViolation(e: unknown): boolean {
-  return typeof e === 'object' && e !== null && (e as { code?: string }).code === '23505';
+  return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
+}
+
+function isNotFound(e: unknown): boolean {
+  return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2025';
 }
 
 export type ProductImageView = {
@@ -55,37 +57,26 @@ export type ProductDetail = {
   images: ProductImageView[];
 };
 
-const PRODUCT_COLS = `id, code, name, slug, description, status, machines_allowed AS "machinesAllowed",
-  platforms, delivery_mode AS "deliveryMode", "createdAt", "updatedAt"`;
-
 const PLATFORM_SET: ReadonlySet<string> = new Set(PRODUCT_PLATFORM_IDS);
 
 /**
  * LISTA BRANCA de escrita de produto (`PATCH`/`PUT`).
  *
- * A chave é o nome PÚBLICO do campo no corpo; o valor é a coluna física (e o
- * cast do placeholder). O SQL é montado SÓ a partir daqui: nenhum nome de
- * coluna, nenhum tipo e nenhum placeholder vem do payload do cliente — os
- * valores vão sempre como `$n` (driver `pg` parametrizado). Um corpo com
- * `{"platforms; DROP TABLE products": 1}` nunca chega a virar SQL: a chave não
- * existe no mapa e é recusada por `assertWritableShape` antes do statement.
+ * A chave é o nome PÚBLICO do campo no corpo; o valor é o campo do model Prisma.
+ * O objeto de escrita é montado SÓ a partir daqui: nenhuma chave vem do payload
+ * do cliente. Um corpo com `{"platforms; DROP TABLE products": 1}` nunca chega
+ * ao banco: a chave não existe no mapa e é recusada por `assertWritableShape`.
  *
- * A ordem do array é fixa (não a ordem de chegada do JSON) para o SQL ser
- * determinístico no log/cache de plano e para o teste poder afirmar o
- * statement exato.
+ * A ordem do array é fixa (não a ordem de chegada do JSON) para o teste poder
+ * afirmar o objeto exato.
  */
-const WRITABLE_COLUMNS: ReadonlyArray<{
-  key: string;
-  column: string;
-  cast?: string;
-  nullable?: boolean;
-}> = [
-  { key: 'name', column: 'name' },
-  { key: 'slug', column: 'slug' },
-  { key: 'description', column: 'description', nullable: true },
-  { key: 'machinesAllowed', column: 'machines_allowed' },
-  { key: 'platforms', column: 'platforms', cast: 'text[]' },
-  { key: 'deliveryMode', column: 'delivery_mode' },
+const WRITABLE_COLUMNS: ReadonlyArray<{ key: string; field: string; nullable?: boolean }> = [
+  { key: 'name', field: 'name' },
+  { key: 'slug', field: 'slug' },
+  { key: 'description', field: 'description', nullable: true },
+  { key: 'machinesAllowed', field: 'machinesAllowed' },
+  { key: 'platforms', field: 'platforms' },
+  { key: 'deliveryMode', field: 'deliveryMode' },
 ];
 
 const WRITABLE_KEYS: readonly string[] = WRITABLE_COLUMNS.map((c) => c.key);
@@ -149,12 +140,12 @@ function assertWritableValues(input: Record<string, unknown>, requireAll: boolea
         `A substituição total (PUT) exige todos os campos do produto. Faltam: ${missing.join(', ')}.`,
       );
     }
-    // REGRA (rev. 2026-10-17, F-15): a substituição total exige produto
-    // completo, então precisa declarar onde ele roda — igual ao
-    // `POST /v1/products`. O PATCH libera `[]` porque é edição pontual e um
-    // produto em pré-venda pode ficar legitimamente sem plataforma declarada
-    // (é o padrão do banco). Espelha exatamente a BFF admin, que é o
-    // chamador canônico — as duas pontas precisam dar a mesma resposta.
+    // A substituição total exige produto completo, então precisa declarar onde
+    // ele roda — igual ao `POST /v1/products`. O PATCH libera `[]` porque é
+    // edição pontual e um produto em pré-venda pode ficar legitimamente sem
+    // plataforma declarada (é o padrão do banco). Espelha exatamente a BFF
+    // admin, que é o chamador canônico — as duas pontas precisam dar a mesma
+    // resposta.
     if (Array.isArray(input.platforms) && normalizePlatforms(input.platforms).length === 0) {
       throw new UnprocessableEntityException(
         'A substituição total (PUT) exige ao menos uma plataforma. Para retirar todas, use a edição parcial (PATCH).',
@@ -204,12 +195,44 @@ export function normalizePlatforms(input: readonly string[] | null | undefined):
   return PRODUCT_PLATFORM_IDS.filter((slug) => wanted.has(slug));
 }
 
+function platformsOf(value: Prisma.JsonValue): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+function toProductView(row: {
+  id: string;
+  code: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  status: string;
+  machinesAllowed: number;
+  platforms: Prisma.JsonValue;
+  deliveryMode: string;
+  createdAt: Date;
+  updatedAt: Date;
+}): Omit<ProductDetail, 'versions' | 'images'> {
+  return {
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    slug: row.slug,
+    description: row.description,
+    status: row.status,
+    machinesAllowed: row.machinesAllowed,
+    platforms: platformsOf(row.platforms),
+    deliveryMode: row.deliveryMode,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
 function toImageView(row: {
   id: string;
   filename: string;
   originalName: string;
   mime: string;
-  size_bytes: number;
+  sizeBytes: number;
   createdAt: Date;
 }): ProductImageView {
   return {
@@ -217,7 +240,7 @@ function toImageView(row: {
     filename: row.filename,
     originalName: row.originalName,
     mime: row.mime,
-    size: row.size_bytes,
+    size: row.sizeBytes,
     url: imageUrlOf(row.filename),
     createdAt: row.createdAt,
   };
@@ -225,64 +248,58 @@ function toImageView(row: {
 
 @Injectable()
 export class ProductsService {
-  constructor(@Inject(PRODUCTS_POOL) private readonly pool: Pool) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   private async listImages(productId: string): Promise<ProductImageView[]> {
-    const { rows } = await this.pool.query(
-      `SELECT id, filename, original_name AS "originalName", mime,
-        size_bytes, created_at AS "createdAt"
-       FROM product_images WHERE product_id = $1 ORDER BY created_at ASC`,
-      [productId],
-    );
+    const rows = await this.prisma.productsProductImage.findMany({
+      where: { productId },
+      orderBy: { createdAt: 'asc' },
+    });
     return rows.map(toImageView);
   }
 
   async listProducts(): Promise<Omit<ProductDetail, 'versions' | 'images'>[]> {
     // Catálogo público: só linhas ACTIVE.
-    const { rows } = await this.pool.query(
-      `SELECT ${PRODUCT_COLS}
-       FROM products WHERE status = 'ACTIVE' ORDER BY code ASC`,
-    );
-    return rows;
+    const rows = await this.prisma.productsProduct.findMany({
+      where: { status: 'ACTIVE' },
+      orderBy: { code: 'asc' },
+    });
+    return rows.map(toProductView);
   }
 
   async getProduct(code: string): Promise<ProductDetail> {
-    const { rows } = await this.pool.query(
-      `SELECT ${PRODUCT_COLS}
-       FROM products WHERE code = $1`,
-      [code],
-    );
-    if (rows.length === 0) throw new NotFoundException(`product ${code} não encontrado`);
-    const versions = await this.pool.query(
-      `SELECT id, version, changelog, "createdAt"
-       FROM product_versions WHERE "productId" = $1 ORDER BY "createdAt" ASC`,
-      [rows[0].id],
-    );
-    return { ...rows[0], versions: versions.rows, images: await this.listImages(rows[0].id) };
+    const row = await this.prisma.productsProduct.findUnique({
+      where: { code },
+      include: {
+        versions: { orderBy: { createdAt: 'asc' } },
+        images: { orderBy: { createdAt: 'asc' } },
+      },
+    });
+    if (!row) throw new NotFoundException(`product ${code} não encontrado`);
+    return {
+      ...toProductView(row),
+      versions: row.versions.map((v) => ({ id: v.id, version: v.version, changelog: v.changelog, createdAt: v.createdAt })),
+      images: row.images.map(toImageView),
+    };
   }
 
   async createProduct(dto: CreateProductDto): Promise<Omit<ProductDetail, 'versions' | 'images'>> {
     // Valida ANTES de tocar o banco: plataforma inválida não chega ao INSERT.
     const platforms = normalizePlatforms(dto.platforms);
     try {
-      const { rows } = await this.pool.query(
-        `INSERT INTO products (id, code, name, slug, description, status, machines_allowed,
-           platforms, delivery_mode, "createdAt", "updatedAt")
-         VALUES ($1, $2, $3, $4, $5, COALESCE($6, 'ACTIVE'), COALESCE($7, 3), $8::text[], COALESCE($9, 'OFFLINE'), now(), now())
-         RETURNING ${PRODUCT_COLS}`,
-        [
-          randomUUID(),
-          dto.code,
-          dto.name,
-          dto.slug,
-          dto.description ?? null,
-          dto.status ?? null,
-          dto.machinesAllowed ?? null,
+      const row = await this.prisma.productsProduct.create({
+        data: {
+          code: dto.code,
+          name: dto.name,
+          slug: dto.slug,
+          description: dto.description ?? null,
+          status: dto.status ?? 'ACTIVE',
+          machinesAllowed: dto.machinesAllowed ?? 3,
           platforms,
-          dto.deliveryMode ?? null,
-        ],
-      );
-      return rows[0];
+          deliveryMode: dto.deliveryMode ?? 'OFFLINE',
+        },
+      });
+      return toProductView(row);
     } catch (e) {
       if (isUniqueViolation(e)) throw new ConflictException('product code/slug já existe');
       throw e;
@@ -290,15 +307,14 @@ export class ProductsService {
   }
 
   async addVersion(code: string, dto: CreateVersionDto): Promise<{ id: string; version: string }> {
-    const { rows } = await this.pool.query(`SELECT id FROM products WHERE code = $1`, [code]);
-    if (rows.length === 0) throw new NotFoundException(`product ${code} não encontrado`);
+    const product = await this.prisma.productsProduct.findUnique({ where: { code }, select: { id: true } });
+    if (!product) throw new NotFoundException(`product ${code} não encontrado`);
     try {
-      const ins = await this.pool.query(
-        `INSERT INTO product_versions (id, "productId", version, changelog, "createdAt")
-         VALUES ($1, $2, $3, $4, now()) RETURNING id, version`,
-        [randomUUID(), rows[0].id, dto.version, dto.changelog ?? null],
-      );
-      return ins.rows[0];
+      const row = await this.prisma.productsProductVersion.create({
+        data: { productId: product.id, version: dto.version, changelog: dto.changelog ?? null },
+        select: { id: true, version: true },
+      });
+      return row;
     } catch (e) {
       if (isUniqueViolation(e)) throw new ConflictException('versão já existe para este produto');
       throw e;
@@ -306,22 +322,21 @@ export class ProductsService {
   }
 
   async archiveProduct(code: string): Promise<{ code: string; status: string }> {
-    const { rows } = await this.pool.query(
-      `UPDATE products SET status = 'ARCHIVED', "updatedAt" = now()
-       WHERE code = $1 AND status <> 'ARCHIVED' RETURNING code, status`,
-      [code],
-    );
-    if (rows.length === 0) throw new NotFoundException(`product ${code} não encontrado ou já arquivado`);
-    return rows[0];
+    const out = await this.prisma.productsProduct.updateMany({
+      where: { code, status: { not: 'ARCHIVED' } },
+      data: { status: 'ARCHIVED' },
+    });
+    if (out.count === 0) throw new NotFoundException(`product ${code} não encontrado ou já arquivado`);
+    return { code, status: 'ARCHIVED' };
   }
 
   /**
    * `PATCH /v1/products/:code` — só os campos presentes mudam; ausente = intacto.
    *
-   * Idempotente por construção: o statement é derivado do corpo, não do estado
-   * anterior, e não acumula nada (sem append de versão/plano). Repetir o mesmo
-   * corpo deixa o mesmo estado — o único valor que anda é `updatedAt`, que é
-   * metadata de auditoria, não conteúdo.
+   * Idempotente por construção: o objeto de escrita é derivado do corpo, não do
+   * estado anterior, e não acumula nada (sem append de versão/plano). Repetir o
+   * mesmo corpo deixa o mesmo estado — o único valor que anda é `updatedAt`, que
+   * é metadata de auditoria, não conteúdo.
    */
   async updateProduct(code: string, dto: UpdateProductDto): Promise<ProductDetail> {
     return this.writeProduct(code, dto, false);
@@ -333,16 +348,12 @@ export class ProductsService {
   }
 
   /**
-   * Um (e só um) `UPDATE ... WHERE code = $1 RETURNING <projeção>`.
-   *
-   * Sem SELECT-then-UPDATE: a linha que grava é a mesma que filtra, então não
-   * existe janela entre "ler" e "escrever" (lost update) — o `UPDATE` toma o
-   * lock da linha e o `RETURNING` devolve o estado JÁ gravado, no mesmo
-   * round-trip, sem segunda ida ao banco.
+   * Um (e só um) `update` do produto. O objeto de escrita é montado a partir da
+   * lista branca (nunca do payload cru) e o `where` é o `code` imutável; o
+   * retorno já é o estado gravado, sem segunda ida ao banco para decidir.
    *
    * As 2 leituras seguintes (versões + imagens) só MONTAM o detalhe; não
-   * participam da decisão de gravação e rodam em paralelo. Não há N+1: são
-   * exatamente 2, fixas, para qualquer quantidade de campos.
+   * participam da decisão de gravação. Não há N+1: são exatamente 2, fixas.
    */
   private async writeProduct(
     code: string,
@@ -353,29 +364,17 @@ export class ProductsService {
     const record = input as Record<string, unknown>;
     assertWritableValues(record, requireAll);
 
-    const platforms =
-      record.platforms === undefined ? undefined : normalizePlatforms(record.platforms as string[]);
-
-    const values: unknown[] = [code];
-    const sets: string[] = [];
-    for (const { key, column, cast } of WRITABLE_COLUMNS) {
+    const data: Prisma.ProductsProductUpdateInput = {};
+    for (const { key, field } of WRITABLE_COLUMNS) {
       if (record[key] === undefined) continue; // ausente = preservado
-      values.push(key === 'platforms' ? platforms : record[key]);
-      // O nome da coluna vem de WRITABLE_COLUMNS; o placeholder é sequencial.
-      sets.push(`${column} = $${values.length}${cast ? `::${cast}` : ''}`);
+      (data as Record<string, unknown>)[field] =
+        key === 'platforms' ? normalizePlatforms(record.platforms as string[]) : record[key];
     }
-    sets.push('"updatedAt" = now()');
 
-    let rows: Array<Omit<ProductDetail, 'versions' | 'images'>>;
+    let row;
     try {
-      ({ rows } = await this.pool.query(
-        `UPDATE products SET ${sets.join(', ')} WHERE code = $1 RETURNING ${PRODUCT_COLS}`,
-        values,
-      ));
+      row = await this.prisma.productsProduct.update({ where: { code }, data });
     } catch (e) {
-      // `code` é imutável e não entra no SET → a única UNIQUE que pode bater
-      // aqui é `slug` (23505). Traduzido para 409 com o valor tentado, senão o
-      // operador veria 500 para "slug em uso".
       if (isUniqueViolation(e)) {
         const wanted = record.slug;
         throw new ConflictException(
@@ -384,18 +383,21 @@ export class ProductsService {
             : 'Este slug já está em uso por outro produto.',
         );
       }
+      if (isNotFound(e)) throw new NotFoundException(`product ${code} não encontrado`);
       throw e;
     }
-    if (rows.length === 0) throw new NotFoundException(`product ${code} não encontrado`);
 
     const [versions, images] = await Promise.all([
-      this.pool.query(
-        `SELECT id, version, changelog, "createdAt"
-         FROM product_versions WHERE "productId" = $1 ORDER BY "createdAt" ASC`,
-        [rows[0].id],
-      ),
-      this.listImages(rows[0].id),
+      this.prisma.productsProductVersion.findMany({
+        where: { productId: row.id },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.listImages(row.id),
     ]);
-    return { ...rows[0], versions: versions.rows, images };
+    return {
+      ...toProductView(row),
+      versions: versions.map((v) => ({ id: v.id, version: v.version, changelog: v.changelog, createdAt: v.createdAt })),
+      images,
+    };
   }
 }

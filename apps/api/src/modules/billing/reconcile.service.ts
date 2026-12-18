@@ -8,7 +8,7 @@
 // Não reescreve o billing core: lê `payments`, nunca muta pagamento.
 
 import { Inject, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
-import { BILLING_POOL } from './billing-pool.provider';
+import { PrismaService } from '../../common/prisma/prisma.service';
 import { WEBHOOK_QUEUE, WebhookQueuePort, webhookJobOptions } from './webhook.queue';
 import {
   DAILY_WINDOW_DAYS,
@@ -18,13 +18,6 @@ import {
   reconEventId,
   windowCutoff,
 } from './reconcile.transitions';
-
-export interface ReconSqlRunner {
-  query(
-    sql: string,
-    params?: unknown[],
-  ): Promise<{ rowCount: number | null; rows: Array<Record<string, unknown>> }>;
-}
 
 export interface ReconMetrics {
   inc(
@@ -89,18 +82,13 @@ interface LocalPending {
   amountCents: number;
 }
 
-const PENDING_LOCAL =
-  `SELECT id, "externalId", status, "amountCents", "createdAt" FROM payments` +
-  ` WHERE provider = 'ASAAS' AND status IN ('PENDING', 'FAILED') AND "createdAt" >= $1` +
-  ` ORDER BY "createdAt" ASC LIMIT $2 OFFSET $3`;
-
 @Injectable()
 export class BillingReconciliationService {
   private readonly logger = new Logger(BillingReconciliationService.name);
   private metrics: ReconMetrics = new NoopReconMetrics();
 
   constructor(
-    @Inject(BILLING_POOL) private readonly db: ReconSqlRunner,
+    private readonly prisma: PrismaService,
     @Optional() @Inject(WEBHOOK_QUEUE) private readonly queue?: WebhookQueuePort,
     @Optional() @Inject(RECONCILE_ASAAS) private asaas?: ReconcileAsaasPort,
   ) {}
@@ -138,7 +126,17 @@ export class BillingReconciliationService {
     // 1. Varre pendentes locais na janela (paginado).
     const seen = new Set<string>();
     for (let offset = 0; ; offset += localPageSize) {
-      const { rows } = await this.db.query(PENDING_LOCAL, [cutoff, localPageSize, offset]);
+      const rows = await this.prisma.billingPayment.findMany({
+        where: {
+          provider: 'ASAAS',
+          status: { in: ['PENDING', 'FAILED'] },
+          createdAt: { gte: new Date(cutoff) },
+        },
+        orderBy: { createdAt: 'asc' },
+        skip: offset,
+        take: localPageSize,
+        select: { id: true, externalId: true, status: true, amountCents: true },
+      });
       if (rows.length === 0) break;
       for (const row of rows) {
         const local: LocalPending = {
@@ -207,11 +205,11 @@ export class BillingReconciliationService {
         const page = await this.asaas.listPayments({ offset, limit: remotePageSize });
         for (const remote of page.data) {
           if (!seen.has(remote.id)) {
-            const { rows } = await this.db.query(
-              `SELECT id FROM payments WHERE provider = 'ASAAS' AND "externalId" = $1`,
-              [remote.id],
-            );
-            if (rows.length === 0) {
+            const local = await this.prisma.billingPayment.findUnique({
+              where: { provider_externalId: { provider: 'ASAAS', externalId: remote.id } },
+              select: { id: true },
+            });
+            if (!local) {
               this.diverge(remote.id, ['sem-payment-local']);
               summary.diverged += 1;
               summary.remoteOnly += 1;

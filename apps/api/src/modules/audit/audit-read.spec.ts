@@ -8,17 +8,14 @@ describe('AuditReadService.listEvents (SQLite real)', () => {
   let db: TestDb;
   let svc: AuditReadService;
 
-  beforeAll(async () => {
+  // Banco novo por teste: a trilha é append-only (trigger bloqueia DELETE).
+  beforeEach(async () => {
     db = await createTestDb();
     svc = new AuditReadService(db.prisma);
   });
 
-  afterAll(async () => {
+  afterEach(async () => {
     await db.cleanup();
-  });
-
-  beforeEach(async () => {
-    await db.prisma.auditAuditEvent.deleteMany();
   });
 
   const event = (id: string, over: Record<string, unknown> = {}) =>

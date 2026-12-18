@@ -68,7 +68,6 @@ export function maskEmail(email: string): string {
 function loadArgon2(): any | null {
   try {
     // optionalDependency: presente em prod, ausente no skeleton/build local.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require('argon2');
   } catch {
     return null;

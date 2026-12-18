@@ -1,356 +1,351 @@
-import { DevicesService, DeviceLimitError, DeviceConflictError } from './devices.service';
+import { Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import { createTestDb, type TestDb } from '../../common/testing/sqlite-test-db';
+import { __setSecurityEventSinkForTests } from '../audit/security-events';
+import { hashIp } from './device-hash';
+import {
+  DeviceConflictError,
+  DeviceLimitError,
+  DevicesService,
+  LicenseNotFoundError,
+  ROTATE_DUAL_ACCEPT_MS,
+} from './devices.service';
 
-// Fase 3 — devices: limite, rotate 15min, clone. Pool PG mockado (sem banco).
-// Convenção do mock: `query` responde por prefixo do SQL (SELECT/INSERT/UPDATE/DELETE/BEGIN...).
+// Integração real com SQLite/Prisma (sem mock de SQL). Regras preservadas do
+// spec antigo: limite de devices, rotação/duplo-aceite, clone e outbox.
+jest.setTimeout(30_000);
 
 const H = (c: string) => c.repeat(64);
 const OLD = H('a');
 const NEW1 = H('b');
 const NEW2 = H('c');
-
-function licRow(over: Record<string, unknown> = {}) {
-  return {
-    id: 'lic-1',
-    ownerType: 'CUSTOMER',
-    ownerId: 'cust-1',
-    productId: 'prod-1',
-    planId: null,
-    status: 'active',
-    startsAt: new Date('2026-09-10T00:00:00Z'),
-    expiresAt: new Date('2026-11-10T00:00:00Z'),
-    graceUntil: new Date('2026-11-13T00:00:00Z'),
-    tokenVersion: 1,
-    maxDevices: 1,
-    features: ['F1'],
-    ...over,
-  };
-}
-
-function devRow(hash: string, over: Record<string, unknown> = {}) {
-  return {
-    id: `dev-${hash.slice(0, 4)}`,
-    licenseId: 'lic-1',
-    device_hash: hash,
-    device_label_enc: null,
-    firstSeenAt: new Date('2026-10-01T00:00:00Z'),
-    lastSeenAt: new Date('2026-10-09T12:00:00Z'),
-    ip_hint: '10.0.0.0/24',
-    ip_hash: 'h',
-    status: 'active',
-    cloned_suspect: false,
-    cloned_evidence: null,
-    rotated_to: null,
-    rotate_expires_at: null,
-    last_ctr: 3,
-    last_country: 'BR',
-    ...over,
-  };
-}
-
-type Handler = (sql: string, params?: unknown[]) => { rows: Record<string, unknown>[]; rowCount?: number };
-
-function mockPool(handler: Handler) {
-  const queries: Array<{ sql: string; params?: unknown[] }> = [];
-  const q = async (sql: string, params?: unknown[]) => {
-    queries.push({ sql, params });
-    const out = handler(sql, params);
-    return { rows: out.rows as never[], rowCount: out.rowCount ?? out.rows.length };
-  };
-  const client = { query: q, release: jest.fn() };
-  const pool = { query: q, connect: jest.fn(async () => client) };
-  return { pool, queries, client };
-}
-
 const NOW = new Date('2026-10-10T12:00:00.000Z');
+const IP_A = '192.168.0.10';
+const IP_B = '192.168.0.20';
+const SALT = 'test-salt-1234';
 
-// O tipo do outbox viaja em params ($5), não no SQL — ver `insertOutbox`.
-function emittedOutbox(
-  queries: Array<{ sql: string; params?: unknown[] }>,
-  type: string,
-): boolean {
-  return queries.some((x) => (JSON.stringify(x.params ?? []) as string).includes(type));
-}
+const ENV_KEYS = ['IP_HASH_SALT', 'LICENSING_DEVICE_SECRET'] as const;
 
-describe('DevicesService — limite (COUNT sem FOR UPDATE → 409 DEVICE_LIMIT)', () => {
-  it('nega quando o limite foi atingido e retorna a lista', async () => {
-    const existing = devRow(OLD);
-    const { pool, queries } = mockPool((sql, params) => {
-      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
-      if (sql.startsWith('SELECT id, "ownerType"')) return { rows: [licRow()] }; // lock licença
-      if (sql.includes('AND device_hash') && (params as string[])?.[1] === NEW1) return { rows: [] };
-      if (sql.includes('COUNT(*)')) return { rows: [{ n: 1 }] }; // 1 ativo, max 1
-      if (sql.includes("status = 'active'") && sql.includes('ORDER BY')) return { rows: [existing] };
-      throw new Error(`SQL inesperado: ${sql}`);
-    });
-    const svc = new DevicesService(pool as never);
-    const err = await svc.linkDevice('lic-1', { device_hash: NEW1 }, NOW).catch((e) => e);
-    expect(err).toBeInstanceOf(DeviceLimitError);
-    expect((err as DeviceLimitError).code).toBe('DEVICE_LIMIT');
-    expect((err as DeviceLimitError).devices).toHaveLength(1);
-    expect((err as DeviceLimitError).devices[0].device_hash).toBe(OLD);
-    expect(queries.some((x) => x.sql.includes('FOR UPDATE'))).toBe(true);
+describe('DevicesService (SQLite real)', () => {
+  let db: TestDb;
+  let svc: DevicesService;
+  let savedEnv: Record<string, string | undefined>;
+
+  beforeAll(async () => {
+    db = await createTestDb();
+    svc = new DevicesService(db.prisma);
+    // Trilha de segurança é best-effort e fora do escopo: pool no-op.
+    __setSecurityEventSinkForTests({ write: async () => undefined });
+    // @prisma/client carrega o .env de dev: fixa explicitamente os segredos.
+    savedEnv = {};
+    for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
+    process.env.IP_HASH_SALT = SALT;
+    process.env.LICENSING_DEVICE_SECRET = 'test-device-secret';
   });
 
-  it('vincula quando há vaga e emite DeviceLinked', async () => {
-    const { pool, queries } = mockPool((sql, params) => {
-      if (sql.startsWith('SELECT id, "ownerType"')) return { rows: [licRow({ maxDevices: 3 })] };
-      if (sql.includes('AND device_hash')) return { rows: [] };
-      if (sql.includes('COUNT(*)')) return { rows: [{ n: 1 }] };
-      if (sql.startsWith('INSERT INTO license_devices')) {
-        return { rows: [devRow((params as string[])[2] as string)] };
-      }
-      if (sql.startsWith('INSERT INTO outbox_events')) return { rows: [] };
-      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
-      throw new Error(`SQL inesperado: ${sql}`);
-    });
-    const svc = new DevicesService(pool as never);
-    const out = await svc.linkDevice('lic-1', { device_hash: NEW2 }, NOW);
-    expect(out.created).toBe(true);
-    expect(out.device.device_hash).toBe(NEW2);
-    expect(emittedOutbox(queries, 'DeviceLinked.v1')).toBe(true);
+  afterAll(async () => {
+    __setSecurityEventSinkForTests(undefined);
+    for (const k of ENV_KEYS) {
+      if (savedEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = savedEnv[k];
+    }
+    await db.cleanup();
   });
 
-  it('regressão: COUNT do limite nunca leva FOR UPDATE (PG 0A000 → 500)', async () => {
-    const { pool, queries } = mockPool((sql, params) => {
-      if (sql.startsWith('SELECT id, "ownerType"')) return { rows: [licRow({ maxDevices: 3 })] };
-      if (sql.includes('AND device_hash')) return { rows: [] };
-      if (sql.includes('COUNT(*)')) return { rows: [{ n: 0 }] };
-      if (sql.startsWith('INSERT INTO license_devices')) {
-        return { rows: [devRow((params as string[])[2] as string)] };
-      }
-      if (sql.startsWith('INSERT INTO outbox_events')) return { rows: [] };
-      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
-      throw new Error(`SQL inesperado: ${sql}`);
-    });
-    const svc = new DevicesService(pool as never);
-    await svc.linkDevice('lic-1', { device_hash: NEW2 }, NOW);
-    const counts = queries.filter((x) => x.sql.includes('COUNT(*)'));
-    expect(counts).toHaveLength(1);
-    expect(counts[0].sql).not.toMatch(/FOR UPDATE/i);
-    // A serialização continua vindo do lock na linha da licença.
-    expect(queries.some((x) => x.sql.includes('FROM licenses WHERE id = $1 FOR UPDATE'))).toBe(true);
+  beforeEach(async () => {
+    await db.prisma.licensingOutboxEvent.deleteMany();
+    await db.prisma.licensingLicenseDevice.deleteMany();
+    await db.prisma.licensingLicense.deleteMany();
   });
 
-  it('re-link do mesmo hash é idempotente', async () => {
-    const { pool } = mockPool((sql) => {
-      if (sql.startsWith('SELECT id, "ownerType"')) return { rows: [licRow()] };
-      if (sql.includes('AND device_hash')) return { rows: [devRow(OLD)] };
-      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
-      throw new Error(`SQL inesperado: ${sql}`);
+  const createLicense = (over: Partial<Prisma.LicensingLicenseUncheckedCreateInput> = {}) => {
+    const at = new Date('2026-09-10T00:00:00Z');
+    return db.prisma.licensingLicense.create({
+      data: {
+        id: 'lic-1',
+        ownerType: 'CUSTOMER',
+        ownerId: 'cust-1',
+        productId: 'prod-1',
+        kind: 'monthly',
+        status: 'active',
+        key_hash: (randomUUID() + randomUUID()).replace(/-/g, ''),
+        key_prefix: 'ABCD',
+        key_last4: 'WXYZ',
+        tokenVersion: 1,
+        maxDevices: 1,
+        startsAt: at,
+        expiresAt: new Date('2026-11-10T00:00:00Z'),
+        graceUntil: new Date('2026-11-13T00:00:00Z'),
+        ...over,
+      },
     });
-    const svc = new DevicesService(pool as never);
-    const out = await svc.linkDevice('lic-1', { device_hash: OLD }, NOW);
-    expect(out.created).toBe(false);
+  };
+
+  const createDevice = (over: Partial<Prisma.LicensingLicenseDeviceUncheckedCreateInput> = {}) => {
+    const at = new Date('2026-10-01T00:00:00Z');
+    return db.prisma.licensingLicenseDevice.create({
+      data: {
+        id: randomUUID(),
+        licenseId: 'lic-1',
+        device_hash: OLD,
+        firstSeenAt: at,
+        lastSeenAt: new Date('2026-10-09T12:00:00Z'),
+        ip_hint: '10.0.0.0/24',
+        ip_hash: 'h',
+        status: 'active',
+        cloned_suspect: false,
+        last_ctr: 3,
+        last_country: 'BR',
+        ...over,
+      },
+    });
+  };
+
+  const outbox = (type: string) =>
+    db.prisma.licensingOutboxEvent.findMany({ where: { type } });
+
+  describe('limite de devices', () => {
+    it('nega quando o limite foi atingido e retorna a lista', async () => {
+      await createLicense({ maxDevices: 1 });
+      await createDevice({ device_hash: OLD });
+      const err = await svc.linkDevice('lic-1', { device_hash: NEW1 }, NOW).catch((e) => e);
+      expect(err).toBeInstanceOf(DeviceLimitError);
+      expect((err as DeviceLimitError).code).toBe('DEVICE_LIMIT');
+      expect((err as DeviceLimitError).devices).toHaveLength(1);
+      expect((err as DeviceLimitError).devices[0].device_hash).toBe(OLD);
+    });
+
+    it('vincula quando há vaga e emite DeviceLinked', async () => {
+      await createLicense({ maxDevices: 3 });
+      const out = await svc.linkDevice('lic-1', { device_hash: NEW2 }, NOW);
+      expect(out.created).toBe(true);
+      expect(out.device.device_hash).toBe(NEW2);
+      expect(await db.prisma.licensingLicenseDevice.count()).toBe(1);
+      const [ev] = await outbox('DeviceLinked.v1');
+      expect(ev.payload).toMatchObject({ licenseId: 'lic-1', device_hash: NEW2 });
+    });
+
+    it('re-link do mesmo hash é idempotente (sem novo device nem outbox)', async () => {
+      await createLicense();
+      await createDevice({ device_hash: OLD });
+      const out = await svc.linkDevice('lic-1', { device_hash: OLD }, NOW);
+      expect(out.created).toBe(false);
+      expect(await db.prisma.licensingLicenseDevice.count()).toBe(1);
+      expect(await outbox('DeviceLinked.v1')).toHaveLength(0);
+    });
+
+    it('licença inexistente → LicenseNotFoundError; inativa → LICENSE_INACTIVE', async () => {
+      await expect(svc.linkDevice('lic-x', { device_hash: NEW1 }, NOW)).rejects.toBeInstanceOf(
+        LicenseNotFoundError,
+      );
+      await createLicense({ status: 'suspended' });
+      await expect(svc.linkDevice('lic-1', { device_hash: NEW1 }, NOW)).rejects.toMatchObject({
+        code: 'LICENSE_INACTIVE',
+      });
+    });
+
+    it('listDevices de licença inexistente → LicenseNotFoundError', async () => {
+      await expect(svc.listDevices('lic-x')).rejects.toBeInstanceOf(LicenseNotFoundError);
+    });
   });
-});
 
-describe('DevicesService — promo: limite conta máquinas distintas (IP)', () => {
-  const IP_A = '192.168.0.10';
-  const IP_B = '192.168.0.20';
+  describe('promo: limite conta máquinas distintas (IP)', () => {
+    it('mesmo IP + instância nova reafirma o device sem consumir slot', async () => {
+      await createLicense({ ownerType: 'PROMO', maxDevices: 3 });
+      await createDevice({ device_hash: OLD, ip_hash: hashIp(IP_A, SALT) });
 
-  function promoPool(sameIpRows: Record<string, unknown>[]) {
-    return mockPool((sql, params) => {
-      if (sql.startsWith('SELECT id, "ownerType"')) return { rows: [licRow({ ownerType: 'PROMO', maxDevices: 3 })] };
-      if (sql.includes('ip_hash = ANY')) return { rows: sameIpRows }; // mesma máquina?
-      if (sql.includes('ip_hash = COALESCE')) return { rows: [devRow(OLD)] }; // reafirma
-      if (sql.includes('AND device_hash')) return { rows: [] }; // instância nova
-      if (sql.includes('COUNT(*)')) return { rows: [{ n: 1 }] };
-      if (sql.startsWith('INSERT INTO license_devices')) {
-        return { rows: [devRow((params as string[])[2] as string)] };
-      }
-      if (sql.startsWith('INSERT INTO outbox_events')) return { rows: [] };
-      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
-      throw new Error(`SQL inesperado: ${sql}`);
-    });
-  }
-
-  it('mesmo IP + instância nova reafirma o device sem consumir slot', async () => {
-    process.env.IP_HASH_SALT = 'test-salt-1234';
-    try {
-      const { pool, queries } = promoPool([devRow(OLD)]);
-      const svc = new DevicesService(pool as never);
       const out = await svc.linkDevice('lic-1', { app_instance_id: 'inst-nova', ip: IP_A }, NOW);
       expect(out.created).toBe(false);
       expect(out.device.device_hash).toBe(OLD);
-      expect(queries.some((x) => x.sql.startsWith('INSERT INTO license_devices'))).toBe(false);
-    } finally {
-      delete process.env.IP_HASH_SALT;
-    }
-  });
+      expect(await db.prisma.licensingLicenseDevice.count()).toBe(1);
+      expect(await outbox('DeviceLinked.v1')).toHaveLength(0);
+    });
 
-  it('IP distinto consome slot (nova máquina)', async () => {
-    process.env.IP_HASH_SALT = 'test-salt-1234';
-    try {
-      const { pool, queries } = promoPool([]);
-      const svc = new DevicesService(pool as never);
+    it('IP distinto consome slot (nova máquina)', async () => {
+      await createLicense({ ownerType: 'PROMO', maxDevices: 3 });
+      await createDevice({ device_hash: OLD, ip_hash: hashIp(IP_A, SALT) });
+
       const out = await svc.linkDevice('lic-1', { app_instance_id: 'inst-outro-pc', ip: IP_B }, NOW);
       expect(out.created).toBe(true);
-      expect(queries.some((x) => x.sql.startsWith('INSERT INTO license_devices'))).toBe(true);
-    } finally {
-      delete process.env.IP_HASH_SALT;
-    }
-  });
+      expect(await db.prisma.licensingLicenseDevice.count()).toBe(2);
+    });
 
-  it('ponte legada: linha com hash do IP cru (::ffff:) ainda é reconhecida', async () => {
-    process.env.IP_HASH_SALT = 'test-salt-1234';
-    try {
-      const { hashIp } = await import('./device-hash');
-      const legacyHash = hashIp('::ffff:192.168.0.10', 'test-salt-1234');
-      const { pool, queries } = mockPool((sql, params) => {
-        if (sql.startsWith('SELECT id, "ownerType"')) return { rows: [licRow({ ownerType: 'PROMO', maxDevices: 3 })] };
-        if (sql.includes('ip_hash = ANY')) {
-          const hs = (params as unknown[])[1] as string[];
-          return { rows: hs.includes(legacyHash) ? [devRow(OLD)] : [] };
-        }
-        if (sql.includes('ip_hash = COALESCE')) return { rows: [devRow(OLD)] };
-        if (sql.includes('AND device_hash')) return { rows: [] };
-        if (sql.includes('COUNT(*)')) return { rows: [{ n: 1 }] };
-        if (sql.startsWith('INSERT INTO license_devices')) {
-          return { rows: [devRow((params as string[])[2] as string)] };
-        }
-        if (sql.startsWith('INSERT INTO outbox_events')) return { rows: [] };
-        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
-        throw new Error(`SQL inesperado: ${sql}`);
-      });
-      const svc = new DevicesService(pool as never);
-      const out = await svc.linkDevice('lic-1', { app_instance_id: 'inst-nova', ip: '::ffff:192.168.0.10' }, NOW);
+    it('ponte legada: linha com hash do IP cru (::ffff:) ainda é reconhecida', async () => {
+      await createLicense({ ownerType: 'PROMO', maxDevices: 3 });
+      await createDevice({ device_hash: OLD, ip_hash: hashIp(`::ffff:${IP_A}`, SALT) });
+
+      const out = await svc.linkDevice('lic-1', { app_instance_id: 'inst-nova', ip: `::ffff:${IP_A}` }, NOW);
       expect(out.created).toBe(false);
       expect(out.device.device_hash).toBe(OLD);
-      expect(queries.some((x) => x.sql.startsWith('INSERT INTO license_devices'))).toBe(false);
-    } finally {
-      delete process.env.IP_HASH_SALT;
-    }
-  });
-
-  it('licença paga (CUSTOMER) mantém o estrito por instalação mesmo no mesmo IP', async () => {
-    const { pool, queries } = mockPool((sql, params) => {
-      if (sql.startsWith('SELECT id, "ownerType"')) return { rows: [licRow({ maxDevices: 3 })] }; // CUSTOMER
-      if (sql.includes('AND device_hash')) return { rows: [] };
-      if (sql.includes('COUNT(*)')) return { rows: [{ n: 1 }] };
-      if (sql.startsWith('INSERT INTO license_devices')) {
-        return { rows: [devRow((params as string[])[2] as string)] };
-      }
-      if (sql.startsWith('INSERT INTO outbox_events')) return { rows: [] };
-      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
-      throw new Error(`SQL inesperado: ${sql}`);
+      expect(await db.prisma.licensingLicenseDevice.count()).toBe(1);
     });
-    const svc = new DevicesService(pool as never);
-    const out = await svc.linkDevice('lic-1', { app_instance_id: 'inst-nova', ip: IP_A }, NOW);
-    expect(out.created).toBe(true);
-    expect(queries.some((x) => x.sql.includes('ip_hash = ANY'))).toBe(false);
-  });
-});
 
-describe('DevicesService — rotate (janela 15min, duplo-aceite)', () => {
-  function rotatePool() {
-    return mockPool((sql, params) => {
-      if (sql.startsWith('SELECT id, status')) return { rows: [{ id: 'lic-1', status: 'active' }] };
-      if (sql.includes('AND device_hash') && (params as string[])?.[1] === OLD) return { rows: [devRow(OLD)] };
-      if (sql.includes('AND device_hash') && (params as string[])?.[1] === NEW1) {
-        return sql.includes('SELECT id FROM') ? { rows: [] } : { rows: [] };
-      }
-      if (sql.startsWith('INSERT INTO license_devices')) return { rows: [devRow(NEW1)] };
-      if (sql.startsWith('UPDATE license_devices SET status')) return { rows: [] };
-      if (sql.startsWith('INSERT INTO outbox_events')) return { rows: [] };
-      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
-      throw new Error(`SQL inesperado: ${sql}`);
+    it('licença paga (CUSTOMER) mantém o estrito por instalação mesmo no mesmo IP', async () => {
+      await createLicense({ maxDevices: 3 });
+      await createDevice({ device_hash: OLD, ip_hash: hashIp(IP_A, SALT) });
+
+      const out = await svc.linkDevice('lic-1', { app_instance_id: 'inst-nova', ip: IP_A }, NOW);
+      expect(out.created).toBe(true);
+      expect(await db.prisma.licensingLicenseDevice.count()).toBe(2);
     });
-  }
-
-  it('rotaciona e abre janela de 15min com DeviceRotated', async () => {
-    const { pool, queries } = rotatePool();
-    const svc = new DevicesService(pool as never);
-    const out = await svc.rotateDevice('lic-1', { oldHash: OLD, newHash: NEW1 }, NOW);
-    expect(out.oldDevice.status).toBe('rotated');
-    expect(out.newDevice.device_hash).toBe(NEW1);
-    expect(out.dualAcceptUntil.getTime() - NOW.getTime()).toBe(15 * 60_000);
-    expect(emittedOutbox(queries, 'DeviceRotated.v1')).toBe(true);
   });
 
-  it('hash antigo dentro da janela → DUAL_ACCEPT_ROTATE; após → ROTATED_EXPIRED', async () => {
-    async function validateAt(now: Date, rotateExpires: Date) {
-      const { pool } = mockPool((sql, params) => {
-        if (sql.startsWith('SELECT id, "ownerType"')) return { rows: [licRow()] };
-        if (sql.includes('AND device_hash')) {
-          return {
-            rows: [devRow(OLD, { status: 'rotated', rotated_to: NEW1, rotate_expires_at: rotateExpires })],
-          };
-        }
-        if (sql.startsWith('UPDATE license_devices SET "lastSeenAt"')) return { rows: [] };
-        if (sql.startsWith('INSERT INTO outbox_events')) return { rows: [] };
-        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
-        throw new Error(`SQL inesperado: ${sql}`);
+  describe('rotate (janela 15min, duplo-aceite)', () => {
+    it('rotaciona e abre janela de 15min com DeviceRotated', async () => {
+      await createLicense();
+      await createDevice();
+      const out = await svc.rotateDevice('lic-1', { oldHash: OLD, newHash: NEW1 }, NOW);
+
+      expect(out.oldDevice.status).toBe('rotated');
+      expect(out.newDevice.device_hash).toBe(NEW1);
+      expect(out.dualAcceptUntil.getTime() - NOW.getTime()).toBe(ROTATE_DUAL_ACCEPT_MS);
+
+      const oldRow = await db.prisma.licensingLicenseDevice.findFirstOrThrow({
+        where: { device_hash: OLD },
       });
-      const svc = new DevicesService(pool as never);
-      return svc.validateOnline('lic-1', { deviceHash: OLD, country: 'BR', ctr: 4 }, now);
-    }
-    const within = await validateAt(new Date('2026-10-10T12:10:00Z'), new Date('2026-10-10T12:15:00Z'));
-    expect(within).toMatchObject({ allow: true, reason: 'DUAL_ACCEPT_ROTATE' });
-    const after = await validateAt(new Date('2026-10-10T12:16:00Z'), new Date('2026-10-10T12:15:00Z'));
-    expect(after).toEqual({ allow: false, degraded: false, reason: 'ROTATED_EXPIRED' });
-  });
-
-  it('novo hash já vinculado → DEVICE_CONFLICT', async () => {
-    const { pool } = mockPool((sql, params) => {
-      if (sql.startsWith('SELECT id, status')) return { rows: [{ id: 'lic-1', status: 'active' }] };
-      if (sql.includes('AND device_hash') && (params as string[])?.[1] === OLD) return { rows: [devRow(OLD)] };
-      if (sql.includes('SELECT id FROM license_devices')) return { rows: [{ id: 'x' }] };
-      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
-      throw new Error(`SQL inesperado: ${sql}`);
+      expect(oldRow.status).toBe('rotated');
+      expect(oldRow.rotated_to).toBe(NEW1);
+      expect(oldRow.rotate_expires_at).toEqual(new Date(NOW.getTime() + ROTATE_DUAL_ACCEPT_MS));
+      const [ev] = await outbox('DeviceRotated.v1');
+      expect(ev.payload).toMatchObject({ old_device_hash: OLD, new_device_hash: NEW1 });
     });
-    const svc = new DevicesService(pool as never);
-    const err = await svc.rotateDevice('lic-1', { oldHash: OLD, newHash: NEW1 }, NOW).catch((e) => e);
-    expect(err).toBeInstanceOf(DeviceConflictError);
-    expect((err as DeviceConflictError).code).toBe('DEVICE_CONFLICT');
-  });
-});
 
-describe('DevicesService — clone (marca + outbox + DENY CLONE_SUSPECT)', () => {
-  async function validateWith(device: Record<string, unknown>, sight: { country?: string; tokenIatS?: number; ctr?: number }) {
-    const { pool, queries } = mockPool((sql) => {
-      if (sql.startsWith('SELECT id, "ownerType"')) return { rows: [licRow()] };
-      if (sql.includes('AND device_hash')) return { rows: [device] };
-      if (sql.startsWith('UPDATE license_devices SET cloned_suspect')) return { rows: [] };
-      if (sql.startsWith('INSERT INTO outbox_events')) return { rows: [] };
-      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
-      throw new Error(`SQL inesperado: ${sql}`);
+    it('hash antigo dentro da janela → DUAL_ACCEPT_ROTATE; após → ROTATED_EXPIRED', async () => {
+      await createLicense();
+      await createDevice({
+        status: 'rotated',
+        rotated_to: NEW1,
+        rotate_expires_at: new Date('2026-10-10T12:15:00Z'),
+      });
+
+      const within = await svc.validateOnline(
+        'lic-1',
+        { deviceHash: OLD, country: 'BR', ctr: 4 },
+        new Date('2026-10-10T12:10:00Z'),
+      );
+      expect(within).toMatchObject({ allow: true, reason: 'DUAL_ACCEPT_ROTATE' });
+
+      const after = await svc.validateOnline(
+        'lic-1',
+        { deviceHash: OLD, country: 'BR', ctr: 4 },
+        new Date('2026-10-10T12:16:00Z'),
+      );
+      expect(after).toEqual({ allow: false, degraded: false, reason: 'ROTATED_EXPIRED' });
     });
-    const svc = new DevicesService(pool as never);
-    const decision = await svc.validateOnline('lic-1', { deviceHash: OLD, ...sight }, NOW);
-    return { decision, queries };
-  }
 
-  it('geo impossível (BR→JP em minutos) → CLONE_SUSPECT + DeviceCloneSuspected', async () => {
-    // lastSeen 30min antes: troca BR→JP em 30min < 2h = deslocamento impossível.
-    const recent = devRow(OLD, { lastSeenAt: new Date('2026-10-10T11:30:00.000Z') });
-    const { decision, queries } = await validateWith(recent, { country: 'JP', ctr: 4 });
-    expect(decision).toEqual({ allow: false, degraded: false, reason: 'CLONE_SUSPECT' });
-    expect(emittedOutbox(queries, 'DeviceCloneSuspected.v1')).toBe(true);
-    expect(queries.some((x) => x.sql.includes('cloned_suspect = true'))).toBe(true);
-  });
-
-  it('iat futuro → CLONE_SUSPECT', async () => {
-    const { decision } = await validateWith(devRow(OLD), {
-      country: 'BR',
-      tokenIatS: Math.floor(NOW.getTime() / 1000) + 3600,
-      ctr: 4,
+    it('novo hash já vinculado → DEVICE_CONFLICT', async () => {
+      await createLicense();
+      await createDevice({ device_hash: OLD });
+      await createDevice({ device_hash: NEW1 });
+      const err = await svc
+        .rotateDevice('lic-1', { oldHash: OLD, newHash: NEW1 }, NOW)
+        .catch((e) => e);
+      expect(err).toBeInstanceOf(DeviceConflictError);
+      expect((err as DeviceConflictError).code).toBe('DEVICE_CONFLICT');
     });
-    expect(decision).toEqual({ allow: false, degraded: false, reason: 'CLONE_SUSPECT' });
   });
 
-  it('contador divergente → CLONE_SUSPECT', async () => {
-    const { decision } = await validateWith(devRow(OLD, { last_ctr: 10 }), { country: 'BR', ctr: 2 });
-    expect(decision).toEqual({ allow: false, degraded: false, reason: 'CLONE_SUSPECT' });
+  describe('clone (marca + outbox + DENY CLONE_SUSPECT)', () => {
+    it('geo impossível (BR→JP em minutos) → CLONE_SUSPECT + DeviceCloneSuspected', async () => {
+      await createLicense();
+      await createDevice({ lastSeenAt: new Date('2026-10-10T11:30:00.000Z') });
+
+      const decision = await svc.validateOnline(
+        'lic-1',
+        { deviceHash: OLD, country: 'JP', ctr: 4 },
+        NOW,
+      );
+      expect(decision).toEqual({ allow: false, degraded: false, reason: 'CLONE_SUSPECT' });
+
+      const row = await db.prisma.licensingLicenseDevice.findFirstOrThrow();
+      expect(row.cloned_suspect).toBe(true);
+      expect((row.cloned_evidence as Record<string, unknown>).reasons).toEqual(
+        expect.arrayContaining(['impossible-travel']),
+      );
+      expect(await outbox('DeviceCloneSuspected.v1')).toHaveLength(1);
+    });
+
+    it('iat futuro → CLONE_SUSPECT', async () => {
+      await createLicense();
+      await createDevice();
+      const decision = await svc.validateOnline(
+        'lic-1',
+        { deviceHash: OLD, country: 'BR', tokenIatS: Math.floor(NOW.getTime() / 1000) + 3600, ctr: 4 },
+        NOW,
+      );
+      expect(decision).toEqual({ allow: false, degraded: false, reason: 'CLONE_SUSPECT' });
+    });
+
+    it('contador divergente → CLONE_SUSPECT', async () => {
+      await createLicense();
+      await createDevice({ last_ctr: 10 });
+      const decision = await svc.validateOnline('lic-1', { deviceHash: OLD, country: 'BR', ctr: 2 }, NOW);
+      expect(decision).toEqual({ allow: false, degraded: false, reason: 'CLONE_SUSPECT' });
+    });
+
+    it('device já marcado → DENY direto sem reemitir outbox', async () => {
+      await createLicense();
+      await createDevice({ cloned_suspect: true });
+      const decision = await svc.validateOnline('lic-1', { deviceHash: OLD, country: 'BR', ctr: 4 }, NOW);
+      expect(decision).toEqual({ allow: false, degraded: false, reason: 'CLONE_SUSPECT' });
+      expect(await outbox('DeviceCloneSuspected.v1')).toHaveLength(0);
+    });
+
+    it('device bloqueado → DEVICE_BLOCKED', async () => {
+      await createLicense();
+      await createDevice({ status: 'blocked' });
+      const decision = await svc.validateOnline('lic-1', { deviceHash: OLD, country: 'BR' }, NOW);
+      expect(decision).toEqual({ allow: false, degraded: false, reason: 'DEVICE_BLOCKED' });
+    });
+
+    it('licença expirada além da graça → EXPIRED', async () => {
+      await createLicense({
+        expiresAt: new Date('2026-10-01T00:00:00Z'),
+        graceUntil: new Date('2026-10-04T00:00:00Z'),
+      });
+      await createDevice();
+      const decision = await svc.validateOnline('lic-1', { deviceHash: OLD, country: 'BR' }, NOW);
+      expect(decision).toEqual({ allow: false, degraded: false, reason: 'EXPIRED' });
+    });
+
+    it('sighting normal atualiza lastSeenAt/ctr monotônico e não emite clone', async () => {
+      await createLicense();
+      await createDevice({ last_ctr: 3 });
+      const decision = await svc.validateOnline('lic-1', { deviceHash: OLD, country: 'BR', ctr: 4 }, NOW);
+      expect(decision).toMatchObject({ allow: true, reason: 'ACTIVE' });
+      const row = await db.prisma.licensingLicenseDevice.findFirstOrThrow();
+      expect(row.last_ctr).toBe(4);
+      expect(row.lastSeenAt).toEqual(NOW);
+      expect(await outbox('DeviceCloneSuspected.v1')).toHaveLength(0);
+    });
   });
 
-  it('device já marcado → DENY direto sem reemitir outbox', async () => {
-    const { decision, queries } = await validateWith(devRow(OLD, { cloned_suspect: true }), { country: 'BR', ctr: 4 });
-    expect(decision).toEqual({ allow: false, degraded: false, reason: 'CLONE_SUSPECT' });
-    expect(emittedOutbox(queries, 'DeviceCloneSuspected.v1')).toBe(false);
-  });
+  describe('block/unlink', () => {
+    it('block grava status + DeviceBlocked; device desconhecido → UNKNOWN_DEVICE', async () => {
+      await createLicense();
+      await createDevice();
+      const view = await svc.blockDevice('lic-1', OLD, 'fraude', NOW);
+      expect(view.status).toBe('blocked');
+      const row = await db.prisma.licensingLicenseDevice.findFirstOrThrow();
+      expect(row.status).toBe('blocked');
+      const [ev] = await outbox('DeviceBlocked.v1');
+      expect(ev.payload).toMatchObject({ device_hash: OLD, reason: 'fraude' });
 
-  it('device bloqueado → DEVICE_BLOCKED', async () => {
-    const { decision } = await validateWith(devRow(OLD, { status: 'blocked' }), { country: 'BR' });
-    expect(decision).toEqual({ allow: false, degraded: false, reason: 'DEVICE_BLOCKED' });
+      await expect(svc.blockDevice('lic-1', NEW1, 'x', NOW)).rejects.toMatchObject({
+        code: 'UNKNOWN_DEVICE',
+      });
+    });
+
+    it('unlink remove o vínculo e mantém o hash na trilha; 2ª vez removed=false', async () => {
+      await createLicense();
+      await createDevice();
+      await expect(svc.unlinkDevice('lic-1', OLD, NOW)).resolves.toEqual({ removed: true });
+      expect(await db.prisma.licensingLicenseDevice.count()).toBe(0);
+      await expect(svc.unlinkDevice('lic-1', OLD, NOW)).resolves.toEqual({ removed: false });
+
+      const evs = await outbox('DeviceUnlinked.v1');
+      expect(evs.map((e) => (e.payload as Record<string, unknown>).removed)).toEqual([true, false]);
+      await expect(svc.unlinkDevice('lic-x', OLD, NOW)).rejects.toBeInstanceOf(LicenseNotFoundError);
+    });
   });
 });

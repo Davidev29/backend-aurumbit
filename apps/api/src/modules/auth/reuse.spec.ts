@@ -4,6 +4,15 @@ import { AuthError } from './auth.types';
 import { decryptSecret, deriveEncKey, sha256Hex, totpCode } from './crypto';
 
 const SECRET = 'test-jwt-secret-32chars-minimum!!';
+// Chave MFA determinística: o import do @prisma/client carrega o .env do dev,
+// então o teste não pode depender de MFA_ENC_KEY estar ausente.
+const MFA_KEY = 'a1b2c3d4'.repeat(8);
+beforeEach(() => {
+  process.env.MFA_ENC_KEY = MFA_KEY;
+});
+afterEach(() => {
+  delete process.env.MFA_ENC_KEY;
+});
 
 function makeService(repo = new InMemoryAuthRepository()) {
   return { repo, svc: new AuthService(repo, { jwtSecret: SECRET }) };
@@ -145,7 +154,7 @@ describe('auth service (fluxos Fase 2)', () => {
     await expect(svc.mfaVerifyEnrollment(claims.identityId, '000000')).rejects.toMatchObject({ code: 'MFA_INVALID_CODE' });
     // Código real a partir do segredo cifrado (como o app autenticador faria).
     const cred = (await repo.findCredentialByIdentityId(claims.identityId))!;
-    const plain = decryptSecret(cred.mfaSecretEnc!, deriveEncKey('aurum-mfa-v1', SECRET));
+    const plain = decryptSecret(cred.mfaSecretEnc!, deriveEncKey('aurum-mfa-v1', MFA_KEY));
     await svc.mfaVerifyEnrollment(claims.identityId, totpCode(plain));
     expect((await repo.findIdentityById(claims.identityId))!.mfaEnabled).toBe(true);
     // Próximo login retorna ticket MFA em vez de sessão.

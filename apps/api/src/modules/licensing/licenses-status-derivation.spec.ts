@@ -1,13 +1,25 @@
-import { ConflictException } from '@nestjs/common';
-import { Pool } from 'pg';
-import { GRACE_MS, effectiveStatus } from './license-keys';
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import { createTestDb, type TestDb } from '../../common/testing/sqlite-test-db';
+import { __setSecurityEventSinkForTests } from '../audit/security-events';
+import {
+  GRACE_MS,
+  KEY_FORMAT,
+  decryptLicenseKey,
+  effectiveStatus,
+  sha256Hex,
+} from './license-keys';
 import {
   LICENSE_HISTORY_TYPES,
   LICENSE_OUTBOX_TYPES,
-  LicenseRow,
   LicensesService,
   statusSqlPredicate,
 } from './licenses.service';
+
+// Integração real com SQLite/Prisma (sem mock de SQL): as linhas de licença e
+// os eventos de outbox são gravados no banco temporário e lidos pelo serviço.
+jest.setTimeout(30_000);
 
 // ---------------------------------------------------------------------------
 // Regressão do bug reportado: "modal de visualização de um produto criado:
@@ -17,455 +29,660 @@ import {
 //       uma licença com `expiresAt` no passado voltava 'active' (verde).
 // D2 — o retorno não tinha `expiresAt`/`graceUntil`/`kind` (UI sem hora).
 // D4 — o histórico só concatenava eventos; nunca lia a linha da licença.
-// D5 — `SELECT_COLS` omitia `maxDevices`.
+// D5 — a leitura omitia `maxDevices` — a UI recebia `undefined`.
 // ---------------------------------------------------------------------------
 
 const REAL_LICENSE_ID = '0b5878f2-365c-49b6-9916-0409e9f20686';
 // Row real do banco docker `aurumbit` (lido em 2026-10-17 19:09Z).
 const REAL_EXPIRES_AT = new Date('2026-10-17T00:18:27.271Z');
+const ISSUED_AT = new Date('2026-10-16T18:18:27.271Z');
+const NOW_AFTER_EXPIRY = new Date('2026-10-17T19:09:03.690Z');
+const ACTIVE = new Date('2026-10-16T20:00:00.000Z');
 
-type Handler = (sql: string, params: unknown[]) => { rows?: unknown[]; rowCount?: number };
+const ENV_KEYS = ['LICENSE_KEY_ENC_KEY', 'LICENSE_MASTER_KEY_PATH', 'LICENSE_MASTER_KEY_PREVIOUS_PATH'] as const;
 
-/** Pool `pg` falso no padrão do repo (products-machines.spec.ts): mock só `query`. */
-function fakePool(handler: Handler) {
-  const calls: Array<{ sql: string; params: unknown[] }> = [];
-  const run = async (sql: string, params?: unknown[]) => {
-    calls.push({ sql, params: params ?? [] });
-    return handler(sql, params ?? []);
-  };
-  const query = jest.fn(run);
-  const client = { query: jest.fn(run), release: jest.fn() };
-  const pool = { query, connect: jest.fn(async () => client) } as unknown as Pool;
-  return { pool, client, calls, sqlOf: (re: RegExp) => calls.find((c) => re.test(c.sql)) };
-}
+describe('Licensing core (SQLite real)', () => {
+  let db: TestDb;
+  let svc: LicensesService;
+  let savedEnv: Record<string, string | undefined>;
 
-function mkRow(over: Partial<LicenseRow> = {}): LicenseRow {
-  const issued = new Date('2026-10-16T18:18:27.271Z');
-  return {
-    id: REAL_LICENSE_ID,
-    ownerType: 'PROMO',
-    ownerId: 'promo:b38c083c',
-    ownerLabel: 'TESTE',
-    productId: 'aurum_tax_ncm',
-    planId: null,
-    contractItemId: null,
-    kind: 'trial',
-    status: 'active',
-    key_hash: 'deadbeef'.repeat(8),
-    key_prefix: 'ABCD',
-    key_last4: 'WXYZ',
-    key_enc: 'v2.1.a.b.c.d',
-    tokenVersion: 1,
-    maxDevices: 3,
-    issuedAt: issued,
-    startsAt: issued,
-    expiresAt: REAL_EXPIRES_AT,
-    graceUntil: REAL_EXPIRES_AT,
-    features: [{ code: 'F1', channel: 'WEB' }],
-    createdAt: issued,
-    updatedAt: issued,
-    ...over,
-  };
-}
-
-/** Handler: 1ª query = loadRow, 2ª = outbox do histórico. */
-function historyPool(row: LicenseRow, events: Array<{ type: string; payload?: unknown; occurredAt: string }>) {
-  return fakePool((sql) => {
-    if (/FROM outbox_events/.test(sql)) {
-      return { rows: events.map((e) => ({ type: e.type, payload: e.payload ?? {}, occurredAt: new Date(e.occurredAt) })) };
+  beforeAll(async () => {
+    db = await createTestDb();
+    svc = new LicensesService(db.prisma);
+    // Trilha de segurança é best-effort e fora do escopo deste spec: injeta um
+    // pool no-op para o fire-and-forget nunca tentar um banco real.
+    __setSecurityEventSinkForTests({ write: async () => undefined });
+    // @prisma/client carrega o .env de dev: fixa explicitamente o que os
+    // testes dependem em vez de assumir ausência.
+    savedEnv = {};
+    for (const k of ENV_KEYS) {
+      savedEnv[k] = process.env[k];
+      delete process.env[k];
     }
-    return { rows: [row] };
-  });
-}
-
-const NOW_AFTER_EXPIRY = new Date('2026-10-17T19:09:03.690Z'); // ~18h51m após o vencimento
-
-describe('D1 — licenseHistory deriva o status do RELÓGIO, não do tipo do evento', () => {
-  it('licença expirada (expiresAt no passado) devolve status "expired" — não "active"', async () => {
-    // Row REAL: expiresAt = 2026-10-17T00:18:27.271Z, status cru 'active'.
-    const { pool } = historyPool(mkRow(), [
-      { type: 'LicenseIssued', occurredAt: '2026-10-16T18:18:27.272Z' },
-    ]);
-    const entries = await new LicensesService(pool).licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
-
-    expect(entries).toHaveLength(1);
-    // ESTE é o assert que reprova o bug D1.
-    expect(entries[0].status).toBe('expired');
-    expect(entries[0].status).not.toBe('active');
-    // E o motivo fica auditável (cru vs derivado), não escondido.
-    expect(entries[0].rawStatus).toBe('active');
-    expect(entries[0].derivedFromClock).toBe(true);
-    expect(entries[0].currentStatus).toBe('expired');
+    process.env.LICENSE_KEY_ENC_KEY = 'ab'.repeat(32);
   });
 
-  it('mesma licença lida ANTES do vencimento continua "active" (relógio, não evento)', async () => {
-    const { pool } = historyPool(mkRow(), [
-      { type: 'LicenseIssued', occurredAt: '2026-10-16T18:18:27.272Z' },
-    ]);
-    const before = new Date('2026-10-17T00:00:00.000Z');
-    const entries = await new LicensesService(pool).licenseHistory(REAL_LICENSE_ID, before);
-    expect(entries[0].status).toBe('active');
-    expect(entries[0].derivedFromClock).toBe(false);
-  });
-
-  it('revogada continua "revoked" e encerrada-por-troca vira "replaced" (rótulos do front)', async () => {
-    const { pool } = historyPool(mkRow({ status: 'revoked' }), [
-      { type: 'LicenseIssued', occurredAt: '2026-10-10T10:00:00.000Z' },
-      { type: 'LicenseRevoked', payload: { reason: 'cancelamento', replacedBy: 'lic-nova' }, occurredAt: '2026-10-11T10:00:00.000Z' },
-    ]);
-    const entries = await new LicensesService(pool).licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
-    expect(entries.map((e) => e.status)).toEqual(['expired', 'replaced']);
-    const rev = entries[1];
-    expect(rev.replacedBy).toBe('lic-nova');
-    expect(rev.reason).toBe('cancelamento');
-    expect(rev.endedAt).toBe('2026-10-11T10:00:00.000Z');
-    expect(rev.current).toBe(true);
-
-    // Revogação SEM sucessora = 'revoked' ("Revogada" no front).
-    const { pool: p2 } = historyPool(mkRow({ status: 'revoked' }), [
-      { type: 'LicenseRevoked', payload: { reason: 'fraude' }, occurredAt: '2026-10-11T10:00:00.000Z' },
-    ]);
-    const e2 = await new LicensesService(p2).licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
-    expect(e2[0].status).toBe('revoked');
-  });
-
-  it('suspensa continua "suspended" (terminal vence o relógio, como em effectiveStatus)', async () => {
-    const { pool } = historyPool(mkRow({ status: 'suspended' }), [
-      { type: 'LicenseSuspended', payload: { reason: 'inadimplencia' }, occurredAt: '2026-10-11T10:00:00.000Z' },
-    ]);
-    const entries = await new LicensesService(pool).licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
-    expect(entries[0].status).toBe('suspended');
-  });
-
-  it('eventos de outbox cobrem reativação e prorrogação (não ficaram invisíveis)', async () => {
-    const { pool, sqlOf } = historyPool(mkRow(), [
-      { type: 'LicenseIssued', occurredAt: '2026-10-01T10:00:00.000Z' },
-      { type: 'LicenseSuspended', occurredAt: '2026-10-05T10:00:00.000Z' },
-      { type: 'LicenseResumed', occurredAt: '2026-10-06T10:00:00.000Z' },
-      { type: 'LicenseExtended', occurredAt: '2026-10-07T10:00:00.000Z' },
-    ]);
-    const entries = await new LicensesService(pool).licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
-    const q = sqlOf(/FROM outbox_events/)!;
-    for (const t of LICENSE_HISTORY_TYPES) expect(q.sql).toContain(`'${t}'`);
-    expect(LICENSE_OUTBOX_TYPES).toEqual(expect.arrayContaining(['LicenseExtended', 'LicenseResumed']));
-
-    expect(entries.map((e) => e.eventType)).toEqual([
-      'LicenseIssued',
-      'LicenseSuspended',
-      'LicenseResumed',
-      'LicenseExtended',
-    ]);
-    expect(entries[entries.length - 1].current).toBe(true);
-    expect(entries.filter((e) => e.current)).toHaveLength(1);
-  });
-
-  it('sem evento algum: sintetiza a partir da linha (D4 — nunca devolve vazio p/ licença real)', async () => {
-    const { pool } = historyPool(mkRow(), []);
-    const entries = await new LicensesService(pool).licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
-    expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({ status: 'expired', eventType: 'LicenseState', current: true });
-  });
-});
-
-describe('D2 — licenseHistory carrega as datas com HORA + modalidade + origem', () => {
-  it('devolve expiresAt/graceUntil/startsAt/kind/ownerLabel/productId', async () => {
-    const { pool } = historyPool(mkRow(), [
-      { type: 'LicenseIssued', occurredAt: '2026-10-16T18:18:27.272Z' },
-    ]);
-    const [e] = await new LicensesService(pool).licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
-
-    // ISO-8601 completo: a UI formata com HORA, não só dia.
-    expect(e.expiresAt).toBe('2026-10-17T00:18:27.271Z');
-    expect(e.graceUntil).toBe('2026-10-17T00:18:27.271Z');
-    expect(e.startsAt).toBe('2026-10-16T18:18:27.271Z');
-    expect(e.kind).toBe('trial');
-    expect(e.ownerLabel).toBe('TESTE');
-    expect(e.ownerType).toBe('PROMO');
-    expect(e.productId).toBe('aurum_tax_ncm');
-    expect(e.keyMasked).toBe('AURUM-••••-••••-WXYZ');
-    expect(e.occurredAt).toBe('2026-10-16T18:18:27.272Z');
-  });
-
-  it('campos originais do contrato com o BFF admin continuam presentes', async () => {
-    const { pool } = historyPool(mkRow(), [{ type: 'LicenseIssued', occurredAt: '2026-10-16T18:18:27.272Z' }]);
-    const [e] = await new LicensesService(pool).licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
-    for (const k of ['licenseId', 'keyMasked', 'status', 'reason', 'endedAt', 'replacedBy']) {
-      expect(Object.keys(e)).toContain(k);
+  afterAll(async () => {
+    __setSecurityEventSinkForTests(undefined);
+    for (const k of ENV_KEYS) {
+      if (savedEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = savedEnv[k];
     }
-    expect(e.licenseId).toBe(REAL_LICENSE_ID);
+    await db.cleanup();
   });
 
-  it('vitalícia devolve expiresAt/graceUntil null (UI mostra "sem expiração")', async () => {
-    const { pool } = historyPool(mkRow({ kind: 'lifetime', expiresAt: null, graceUntil: null }), [
-      { type: 'LicenseIssued', occurredAt: '2026-10-16T18:18:27.272Z' },
-    ]);
-    const [e] = await new LicensesService(pool).licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
-    expect(e.expiresAt).toBeNull();
-    expect(e.graceUntil).toBeNull();
-    expect(e.kind).toBe('lifetime');
-    expect(e.status).toBe('active');
+  beforeEach(async () => {
+    await db.prisma.licensingOutboxEvent.deleteMany();
+    await db.prisma.licensingLicense.deleteMany();
   });
-});
 
-describe('effectiveStatus — fronteira (exatamente expiresAt / graceUntil)', () => {
-  const base = { status: 'active', expiresAt: REAL_EXPIRES_AT, graceUntil: null as Date | null };
-  it('exatamente expiresAt → "active" (boundary inclusiva)', () => {
-    expect(effectiveStatus(base, REAL_EXPIRES_AT)).toBe('active');
+  const createLicense = (
+    over: Partial<Prisma.LicensingLicenseUncheckedCreateInput> = {},
+  ) =>
+    db.prisma.licensingLicense.create({
+      data: {
+        id: REAL_LICENSE_ID,
+        ownerType: 'PROMO',
+        ownerId: 'promo:b38c083c',
+        ownerLabel: 'TESTE',
+        productId: 'aurum_tax_ncm',
+        kind: 'trial',
+        status: 'active',
+        key_hash: 'deadbeef'.repeat(8),
+        key_prefix: 'ABCD',
+        key_last4: 'WXYZ',
+        key_enc: 'v2.1.a.b.c.d',
+        tokenVersion: 1,
+        maxDevices: 3,
+        issuedAt: ISSUED_AT,
+        startsAt: ISSUED_AT,
+        expiresAt: REAL_EXPIRES_AT,
+        graceUntil: REAL_EXPIRES_AT,
+        features: [{ code: 'F1', channel: 'WEB' }],
+        createdAt: ISSUED_AT,
+        updatedAt: ISSUED_AT,
+        ...over,
+      },
+    });
+
+  const addOutbox = (
+    over: Partial<Prisma.LicensingOutboxEventUncheckedCreateInput> = {},
+  ) =>
+    db.prisma.licensingOutboxEvent.create({
+      data: {
+        id: randomUUID(),
+        eventId: randomUUID(),
+        aggregate: 'License',
+        aggregateId: REAL_LICENSE_ID,
+        type: 'LicenseIssued',
+        payload: {},
+        occurredAt: new Date('2026-10-16T18:18:27.272Z'),
+        ...over,
+      },
+    });
+
+  describe('D1 — licenseHistory deriva o status do RELÓGIO, não do tipo do evento', () => {
+    it('licença expirada (expiresAt no passado) devolve status "expired" — não "active"', async () => {
+      await createLicense();
+      await addOutbox({ type: 'LicenseIssued', occurredAt: new Date('2026-10-16T18:18:27.272Z') });
+
+      const entries = await svc.licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
+
+      expect(entries).toHaveLength(1);
+      // ESTE é o assert que reprova o bug D1.
+      expect(entries[0].status).toBe('expired');
+      expect(entries[0].status).not.toBe('active');
+      // E o motivo fica auditável (cru vs derivado), não escondido.
+      expect(entries[0].rawStatus).toBe('active');
+      expect(entries[0].derivedFromClock).toBe(true);
+      expect(entries[0].currentStatus).toBe('expired');
+    });
+
+    it('mesma licença lida ANTES do vencimento continua "active" (relógio, não evento)', async () => {
+      await createLicense();
+      await addOutbox({ type: 'LicenseIssued', occurredAt: new Date('2026-10-16T18:18:27.272Z') });
+      const before = new Date('2026-10-17T00:00:00.000Z');
+      const entries = await svc.licenseHistory(REAL_LICENSE_ID, before);
+      expect(entries[0].status).toBe('active');
+      expect(entries[0].derivedFromClock).toBe(false);
+    });
+
+    it('revogada continua "revoked" e encerrada-por-troca vira "replaced" (rótulos do front)', async () => {
+      await createLicense({ status: 'revoked' });
+      await addOutbox({ type: 'LicenseIssued', occurredAt: new Date('2026-10-10T10:00:00.000Z') });
+      await addOutbox({
+        type: 'LicenseRevoked',
+        payload: { reason: 'cancelamento', replacedBy: 'lic-nova' },
+        occurredAt: new Date('2026-10-11T10:00:00.000Z'),
+      });
+      const entries = await svc.licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
+      expect(entries.map((e) => e.status)).toEqual(['expired', 'replaced']);
+      const rev = entries[1];
+      expect(rev.replacedBy).toBe('lic-nova');
+      expect(rev.reason).toBe('cancelamento');
+      expect(rev.endedAt).toBe('2026-10-11T10:00:00.000Z');
+      expect(rev.current).toBe(true);
+    });
+
+    it('revogação SEM sucessora = "revoked" ("Revogada" no front)', async () => {
+      await createLicense({ status: 'revoked' });
+      await addOutbox({
+        type: 'LicenseRevoked',
+        payload: { reason: 'fraude' },
+        occurredAt: new Date('2026-10-11T10:00:00.000Z'),
+      });
+      const entries = await svc.licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
+      expect(entries[0].status).toBe('revoked');
+    });
+
+    it('suspensa continua "suspended" (terminal vence o relógio, como em effectiveStatus)', async () => {
+      await createLicense({ status: 'suspended' });
+      await addOutbox({
+        type: 'LicenseSuspended',
+        payload: { reason: 'inadimplencia' },
+        occurredAt: new Date('2026-10-11T10:00:00.000Z'),
+      });
+      const entries = await svc.licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
+      expect(entries[0].status).toBe('suspended');
+    });
+
+    it('eventos de outbox cobrem reativação e prorrogação (não ficaram invisíveis)', async () => {
+      await createLicense();
+      await addOutbox({ type: 'LicenseIssued', occurredAt: new Date('2026-10-01T10:00:00.000Z') });
+      await addOutbox({ type: 'LicenseSuspended', occurredAt: new Date('2026-10-05T10:00:00.000Z') });
+      await addOutbox({ type: 'LicenseResumed', occurredAt: new Date('2026-10-06T10:00:00.000Z') });
+      await addOutbox({ type: 'LicenseExtended', occurredAt: new Date('2026-10-07T10:00:00.000Z') });
+      // Tipo fora da trilha de licença: o filtro de LICENSE_HISTORY_TYPES o corta.
+      await addOutbox({ type: 'DeviceLinked.v1', occurredAt: new Date('2026-10-08T10:00:00.000Z') });
+
+      const entries = await svc.licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
+
+      expect(LICENSE_OUTBOX_TYPES).toEqual(expect.arrayContaining(['LicenseExtended', 'LicenseResumed']));
+      expect(LICENSE_HISTORY_TYPES).toEqual(expect.arrayContaining(['LicenseExtended', 'LicenseResumed']));
+      expect(entries.map((e) => e.eventType)).toEqual([
+        'LicenseIssued',
+        'LicenseSuspended',
+        'LicenseResumed',
+        'LicenseExtended',
+      ]);
+      expect(entries[entries.length - 1].current).toBe(true);
+      expect(entries.filter((e) => e.current)).toHaveLength(1);
+    });
+
+    it('sem evento algum: sintetiza a partir da linha (D4 — nunca devolve vazio p/ licença real)', async () => {
+      await createLicense();
+      const entries = await svc.licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({ status: 'expired', eventType: 'LicenseState', current: true });
+    });
   });
-  it('1ms depois de expiresAt sem graça → "expired"', () => {
-    expect(effectiveStatus(base, new Date(REAL_EXPIRES_AT.getTime() + 1))).toBe('expired');
+
+  describe('D2 — licenseHistory carrega as datas com HORA + modalidade + origem', () => {
+    it('devolve expiresAt/graceUntil/startsAt/kind/ownerLabel/productId', async () => {
+      await createLicense();
+      await addOutbox({ type: 'LicenseIssued', occurredAt: new Date('2026-10-16T18:18:27.272Z') });
+      const [e] = await svc.licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
+
+      // ISO-8601 completo: a UI formata com HORA, não só dia.
+      expect(e.expiresAt).toBe('2026-10-17T00:18:27.271Z');
+      expect(e.graceUntil).toBe('2026-10-17T00:18:27.271Z');
+      expect(e.startsAt).toBe('2026-10-16T18:18:27.271Z');
+      expect(e.kind).toBe('trial');
+      expect(e.ownerLabel).toBe('TESTE');
+      expect(e.ownerType).toBe('PROMO');
+      expect(e.productId).toBe('aurum_tax_ncm');
+      expect(e.keyMasked).toBe('AURUM-••••-••••-WXYZ');
+      expect(e.occurredAt).toBe('2026-10-16T18:18:27.272Z');
+    });
+
+    it('campos originais do contrato com o BFF admin continuam presentes', async () => {
+      await createLicense();
+      await addOutbox();
+      const [e] = await svc.licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
+      for (const k of ['licenseId', 'keyMasked', 'status', 'reason', 'endedAt', 'replacedBy']) {
+        expect(Object.keys(e)).toContain(k);
+      }
+      expect(e.licenseId).toBe(REAL_LICENSE_ID);
+    });
+
+    it('vitalícia devolve expiresAt/graceUntil null (UI mostra "sem expiração")', async () => {
+      await createLicense({ kind: 'lifetime', expiresAt: null, graceUntil: null });
+      await addOutbox();
+      const [e] = await svc.licenseHistory(REAL_LICENSE_ID, NOW_AFTER_EXPIRY);
+      expect(e.expiresAt).toBeNull();
+      expect(e.graceUntil).toBeNull();
+      expect(e.kind).toBe('lifetime');
+      expect(e.status).toBe('active');
+    });
   });
-  it('exatamente graceUntil → "grace"', () => {
-    const g = new Date(REAL_EXPIRES_AT.getTime() + 60_000);
-    const row = { status: 'active', expiresAt: REAL_EXPIRES_AT, graceUntil: g };
-    expect(effectiveStatus(row, g)).toBe('grace');
+
+  describe('D5 — leitura mascarada inclui maxDevices e nunca vaza segredo', () => {
+    it('getLicense traz maxDevices e omite key_hash/key_enc', async () => {
+      await createLicense();
+      const lic = await svc.getLicense(REAL_LICENSE_ID);
+      expect(lic.maxDevices).toBe(3);
+      expect((lic as Record<string, unknown>).key_hash).toBeUndefined();
+      expect((lic as Record<string, unknown>).key_enc).toBeUndefined();
+    });
+
+    it('getLicense de id inexistente → 404', async () => {
+      await expect(svc.getLicense('nao-existe')).rejects.toBeInstanceOf(NotFoundException);
+    });
   });
-  it('1ms depois de graceUntil → "expired"', () => {
-    const g = new Date(REAL_EXPIRES_AT.getTime() + 60_000);
-    const row = { status: 'active', expiresAt: REAL_EXPIRES_AT, graceUntil: g };
-    expect(effectiveStatus(row, new Date(g.getTime() + 1))).toBe('expired');
+
+  describe('POST /v1/licenses/:id/extend — prorrogação in-place', () => {
+    const ACTIVE_NOW = new Date('2026-10-16T20:00:00.000Z');
+
+    it('prorroga na MESMA licença: preserva id, key_hash, key_enc e vínculos', async () => {
+      const prev = await createLicense({
+        kind: 'monthly',
+        expiresAt: new Date('2026-11-16T20:00:00.000Z'),
+        graceUntil: new Date('2026-11-19T20:00:00.000Z'),
+      });
+      const out = await svc.extendLicense(REAL_LICENSE_ID, 1, 'cortesia de suporte anual', 'admin:1', ACTIVE_NOW);
+
+      expect(out.license.id).toBe(prev.id); // mesma licença
+      expect(out.license.keyMasked).toBe('AURUM-••••-••••-WXYZ'); // mesma chave
+      expect(out.previousExpiresAt).toBe('2026-11-16T20:00:00.000Z');
+      expect(out.license.expiresAt).toEqual(new Date('2026-12-16T20:00:00.000Z'));
+      // graceUntil = expiresAt + 3d (GRACE_MS)
+      expect(out.license.graceUntil).toEqual(new Date(out.license.expiresAt!.getTime() + GRACE_MS));
+
+      const row = await db.prisma.licensingLicense.findUniqueOrThrow({ where: { id: REAL_LICENSE_ID } });
+      expect(row.key_hash).toBe(prev.key_hash);
+      expect(row.key_enc).toBe(prev.key_enc);
+      expect(row.id).toBe(prev.id);
+      expect(row.expiresAt).toEqual(new Date('2026-12-16T20:00:00.000Z'));
+      expect(row.graceUntil).toEqual(new Date('2026-12-19T20:00:00.000Z'));
+
+      const ev = await db.prisma.licensingOutboxEvent.findFirstOrThrow({ where: { type: 'LicenseExtended' } });
+      expect(ev.payload).toMatchObject({
+        licenseId: REAL_LICENSE_ID,
+        months: 1,
+        reason: 'cortesia de suporte anual',
+        actor: 'admin:1',
+        previousExpiresAt: '2026-11-16T20:00:00.000Z',
+        expiresAt: '2026-12-16T20:00:00.000Z',
+      });
+    });
+
+    it('NÃO bumps tokenVersion (decisão: prorrogar soma direito, não tira)', async () => {
+      await createLicense({ kind: 'monthly' });
+      const out = await svc.extendLicense(REAL_LICENSE_ID, 3, 'renegociado com o cliente', 'admin:1', ACTIVE_NOW);
+      expect(out.license.tokenVersion).toBe(1); // inalterado
+      const row = await db.prisma.licensingLicense.findUniqueOrThrow({ where: { id: REAL_LICENSE_ID } });
+      expect(row.tokenVersion).toBe(1);
+      const ev = await db.prisma.licensingOutboxEvent.findFirstOrThrow({ where: { type: 'LicenseExtended' } });
+      expect(ev.payload).toMatchObject({ tokenVersion: 1, months: 3 });
+    });
+
+    it('licença JÁ EXPIRADA pode ser prorrogada (caso de uso do bug) — conta de agora', async () => {
+      await createLicense({ kind: 'monthly', expiresAt: REAL_EXPIRES_AT, graceUntil: REAL_EXPIRES_AT });
+      const out = await svc.extendLicense(REAL_LICENSE_ID, 1, 'reemissao de chave vencida', 'admin:1', NOW_AFTER_EXPIRY);
+      expect(out.license.status).toBe('active'); // volta a valer na mesma chave
+      expect(out.license.id).toBe(REAL_LICENSE_ID);
+      expect(out.license.expiresAt).toEqual(new Date('2026-11-17T19:09:03.690Z'));
+    });
+
+    it('prorrogar dentro da graça continua do vencimento anterior (sem buraco)', async () => {
+      await createLicense({
+        kind: 'monthly',
+        expiresAt: new Date('2026-10-20T00:00:00.000Z'),
+        graceUntil: new Date('2026-10-23T00:00:00.000Z'),
+      });
+      const out = await svc.extendLicense(
+        REAL_LICENSE_ID, 1, 'prorrogado durante a janela de graca', 'admin:1',
+        new Date('2026-10-18T00:00:00.000Z'),
+      );
+      expect(out.license.expiresAt).toEqual(new Date('2026-11-20T00:00:00.000Z'));
+    });
+
+    it('409 em revoked (terminal) sem tocar a linha nem o outbox', async () => {
+      await createLicense({ status: 'revoked' });
+      await expect(
+        svc.extendLicense(REAL_LICENSE_ID, 1, 'tentativa indevida', 'admin:1'),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(await db.prisma.licensingOutboxEvent.count()).toBe(0);
+    });
+
+    it('409 em lifetime (sem expiresAt) com código claro', async () => {
+      await createLicense({ kind: 'lifetime', expiresAt: null, graceUntil: null });
+      await expect(
+        svc.extendLicense(REAL_LICENSE_ID, 1, 'tentativa em vitalicia', 'admin:1'),
+      ).rejects.toMatchObject({ response: { code: 'LIFETIME_NO_EXTEND' } });
+    });
+
+    it('409 em pending_payment e 400 fora de 1..12 meses', async () => {
+      await createLicense({ status: 'pending_payment' });
+      await expect(
+        svc.extendLicense(REAL_LICENSE_ID, 1, 'antes de pagar', 'admin:1'),
+      ).rejects.toMatchObject({ response: { code: 'PENDING_NO_EXTEND' } });
+
+      await db.prisma.licensingLicense.update({ where: { id: REAL_LICENSE_ID }, data: { status: 'active' } });
+      for (const bad of [0, 13, 1.5]) {
+        await expect(svc.extendLicense(REAL_LICENSE_ID, bad, 'meses invalidos', 'admin:1')).rejects.toThrow();
+      }
+    });
+
+    it('UPDATE e outbox na MESMA transação: id inexistente não deixa evento', async () => {
+      await expect(
+        svc.extendLicense('lic-fantasma', 1, 'sem linha para atualizar', 'admin:1'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(await db.prisma.licensingOutboxEvent.count()).toBe(0);
+    });
+
+    it('trial não herda graça extra (graceUntil = expiresAt, como calcExpiry)', async () => {
+      await createLicense({ kind: 'trial' });
+      const out = await svc.extendLicense(REAL_LICENSE_ID, 1, 'demo prorrogada', 'admin:1', ACTIVE_NOW);
+      expect(out.license.graceUntil!.getTime()).toBe(out.license.expiresAt!.getTime());
+    });
   });
-  it('terminais nunca regridem por tempo', () => {
-    for (const s of ['suspended', 'revoked', 'pending_payment'] as const) {
-      expect(effectiveStatus({ status: s, expiresAt: REAL_EXPIRES_AT, graceUntil: REAL_EXPIRES_AT }, NOW_AFTER_EXPIRY)).toBe(s);
+
+  describe('resumeLicense emite outbox LicenseResumed (reativação visível no histórico)', () => {
+    it('grava status active + insere LicenseResumed', async () => {
+      await createLicense({
+        status: 'suspended',
+        expiresAt: new Date('2027-01-01T00:00:00.000Z'),
+        graceUntil: new Date('2027-01-04T00:00:00.000Z'),
+      });
+      const out = await svc.resumeLicense(REAL_LICENSE_ID, 'cliente quitou o debito', 'admin:1');
+      expect(out.status).toBe('active');
+
+      const row = await db.prisma.licensingLicense.findUniqueOrThrow({ where: { id: REAL_LICENSE_ID } });
+      expect(row.status).toBe('active');
+      const ev = await db.prisma.licensingOutboxEvent.findFirstOrThrow({ where: { type: 'LicenseResumed' } });
+      expect(ev.payload).toMatchObject({ reason: 'cliente quitou o debito', actor: 'admin:1' });
+    });
+  });
+
+  describe('mutação com outbox: suspend/revoke', () => {
+    it('suspend grava status e LicenseSuspended; revoke bumpa tokenVersion e grava LicenseRevoked', async () => {
+      await createLicense({
+        expiresAt: new Date('2027-01-01T00:00:00.000Z'),
+        graceUntil: new Date('2027-01-04T00:00:00.000Z'),
+      });
+      await svc.suspendLicense(REAL_LICENSE_ID, 'inadimplencia', 'admin:1');
+      let row = await db.prisma.licensingLicense.findUniqueOrThrow({ where: { id: REAL_LICENSE_ID } });
+      expect(row.status).toBe('suspended');
+
+      await db.prisma.licensingLicense.update({ where: { id: REAL_LICENSE_ID }, data: { status: 'active' } });
+      await svc.revokeLicense(REAL_LICENSE_ID, 'fraude confirmada', 'admin:1', 'lic-nova');
+      row = await db.prisma.licensingLicense.findUniqueOrThrow({ where: { id: REAL_LICENSE_ID } });
+      expect(row.status).toBe('revoked');
+      expect(row.tokenVersion).toBe(2);
+
+      const types = (await db.prisma.licensingOutboxEvent.findMany()).map((e) => e.type).sort();
+      expect(types).toEqual(['LicenseRevoked', 'LicenseSuspended']);
+      const revoked = await db.prisma.licensingOutboxEvent.findFirstOrThrow({ where: { type: 'LicenseRevoked' } });
+      expect(revoked.payload).toMatchObject({ tokenVersion: 2, replacedBy: 'lic-nova' });
+
+      await expect(svc.revokeLicense(REAL_LICENSE_ID, 'de novo', 'admin:1')).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('mutate de id inexistente → 404 (P2025)', async () => {
+      await expect(svc.resumeLicense('lic-fantasma', 'motivo qualquer', 'admin:1')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+  });
+
+  describe('emissão: issueLicense / issueTrial / renewLicense', () => {
+    it('issueLicense grava linha + LicenseIssued e devolve a chave em plaintext uma vez', async () => {
+      const out = await svc.issueLicense(
+        { ownerType: 'CUSTOMER', ownerId: 'cus-1', productId: 'P1', kind: 'monthly', ownerLabel: 'Acme' },
+        'identity:u-1',
+        new Date('2026-10-01T00:00:00.000Z'),
+      );
+      expect(out.key).toMatch(KEY_FORMAT);
+      expect(out.license.keyMasked).toBe(`AURUM-••••-••••-${out.key.slice(-4)}`);
+
+      const row = await db.prisma.licensingLicense.findUniqueOrThrow({ where: { id: out.license.id } });
+      expect(row.key_hash).toBe(sha256Hex(out.key));
+      expect(row.key_enc).not.toBeNull();
+      expect(decryptLicenseKey(row.key_enc as string)).toBe(out.key);
+      expect(row.status).toBe('active');
+      expect(row.tokenVersion).toBe(1);
+
+      const ev = await db.prisma.licensingOutboxEvent.findFirstOrThrow({ where: { type: 'LicenseIssued' } });
+      expect(ev.payload).toMatchObject({ licenseId: row.id, actor: 'identity:u-1', ownerLabel: 'Acme' });
+    });
+
+    it('issueTrial emite lote PROMO com maxDevices e expiração de trial', async () => {
+      const out = await svc.issueTrial(
+        { productId: 'P1', qty: 2, maxDevices: 2, expiresInHours: 24, note: 'stand feira' },
+        'identity:u-1',
+        new Date('2026-10-01T00:00:00.000Z'),
+      );
+      expect(out.items).toHaveLength(2);
+      expect(out.kind).toBe('trial');
+      expect(out.expiresAt).toBe('2026-10-02T00:00:00.000Z');
+      const rows = await db.prisma.licensingLicense.findMany();
+      expect(rows).toHaveLength(2);
+      expect(rows.every((r) => r.ownerType === 'PROMO' && r.maxDevices === 2)).toBe(true);
+      expect(await db.prisma.licensingOutboxEvent.count({ where: { type: 'LicenseIssued' } })).toBe(2);
+    });
+
+    it('renewLicense cria NOVA licença e registra LicenseRenewed com previousLicenseId', async () => {
+      await createLicense({
+        kind: 'monthly',
+        expiresAt: new Date('2026-11-16T20:00:00.000Z'),
+        graceUntil: new Date('2026-11-19T20:00:00.000Z'),
+      });
+      const out = await svc.renewLicense(REAL_LICENSE_ID, undefined, 'admin:1', ACTIVE);
+
+      expect(out.previousLicenseId).toBe(REAL_LICENSE_ID);
+      expect(out.license.id).not.toBe(REAL_LICENSE_ID);
+      expect(await db.prisma.licensingLicense.count()).toBe(2);
+      const ev = await db.prisma.licensingOutboxEvent.findFirstOrThrow({ where: { type: 'LicenseRenewed' } });
+      expect(ev.payload).toMatchObject({ licenseId: out.license.id, previousLicenseId: REAL_LICENSE_ID });
+    });
+  });
+
+  describe('issueFromPayment — claim-first idempotente', () => {
+    const payment = {
+      eventId: 'evt-pay-1',
+      paymentId: 'pay-1',
+      externalId: 'asaas-1',
+      ownerType: 'CUSTOMER',
+      ownerId: 'cus-1',
+      productId: 'P1',
+      billingInterval: 'MONTH',
+      paidAt: '2026-10-01T00:00:00.000Z',
+      amountCents: 1000,
+      actor: 'system:payment-confirmed',
+    };
+
+    it('replay do mesmo eventId → { duplicate: true } sem 2ª licença/chave', async () => {
+      const first = await svc.issueFromPayment(payment);
+      expect(first.duplicate).toBe(false);
+      expect(first.key).toMatch(KEY_FORMAT);
+
+      const second = await svc.issueFromPayment(payment);
+      expect(second).toEqual({ duplicate: true });
+
+      expect(await db.prisma.licensingLicense.count()).toBe(1);
+      expect(await db.prisma.licensingOutboxEvent.count({ where: { type: 'LicenseIssueClaim' } })).toBe(1);
+      expect(await db.prisma.licensingOutboxEvent.count({ where: { type: 'LicenseIssued' } })).toBe(1);
+    });
+
+    it('com promoção: deriva a chave do prefixo base e grava ativação com comissão', async () => {
+      await db.prisma.licensingPromotion.create({
+        data: {
+          id: 'promo-1',
+          productId: 'P1',
+          type: 'DISCOUNT',
+          promoCode: 'AURUM-ABCD-EFGH-****',
+          keyBasePrefix: 'AURUM-ABCD-EFGH-',
+          keyBaseHash: 'f'.repeat(64),
+          commissionPercent: 10,
+          discountPercent: 5,
+        },
+      });
+      const out = await svc.issueFromPayment({ ...payment, promotionId: 'promo-1' });
+      expect(out.duplicate).toBe(false);
+      expect(out.key!.startsWith('AURUM-ABCD-EFGH-')).toBe(true);
+
+      const act = await db.prisma.licensingPromotionActivation.findFirstOrThrow();
+      expect(act).toMatchObject({
+        promotionId: 'promo-1',
+        licenseId: out.license!.id,
+        customerId: 'cus-1',
+        amountPaidCents: 1000,
+        commissionCents: 100,
+        commissionStatus: 'PENDING',
+      });
+    });
+  });
+
+  describe('GET /v1/products/:code/licenses — listagem com status efetivo', () => {
+    async function seedThree() {
+      await createLicense({
+        id: 'l-exp',
+        key_hash: 'a'.repeat(64),
+        status: 'active',
+        expiresAt: REAL_EXPIRES_AT,
+        graceUntil: REAL_EXPIRES_AT,
+      });
+      await createLicense({
+        id: 'l-ok',
+        key_hash: 'b'.repeat(64),
+        status: 'active',
+        expiresAt: new Date('2027-01-01T00:00:00.000Z'),
+        graceUntil: new Date('2027-01-04T00:00:00.000Z'),
+      });
+      await createLicense({
+        id: 'l-rev',
+        key_hash: 'c'.repeat(64),
+        status: 'revoked',
+      });
     }
-  });
-});
 
-describe('D5 — SELECT_COLS inclui maxDevices', () => {
-  it('select traz "maxDevices" e a resposta mascarada carrega o limite de máquinas', async () => {
-    const { pool, sqlOf } = fakePool(() => ({ rows: [mkRow()] }));
-    const lic = await new LicensesService(pool).getLicense(REAL_LICENSE_ID);
-    expect(sqlOf(/FROM licenses/)!.sql).toContain('"maxDevices"');
-    expect(lic.maxDevices).toBe(3);
-    // e continua sem vazar segredo
-    expect((lic as Record<string, unknown>).key_hash).toBeUndefined();
-    expect((lic as Record<string, unknown>).key_enc).toBeUndefined();
-  });
-});
-
-describe('POST /v1/licenses/:id/extend — prorrogação in-place', () => {
-  const ACTIVE_NOW = new Date('2026-10-16T20:00:00.000Z');
-
-  function extendPool(prev: LicenseRow, next: LicenseRow = prev) {
-    return fakePool((sql) => {
-      // loadRow (SELECT sem RETURNING) → antes; UPDATE ... RETURNING → depois.
-      if (/UPDATE licenses/.test(sql)) return { rows: [next] };
-      if (/FROM licenses WHERE id/.test(sql)) return { rows: [prev] };
-      return { rows: [] };
+    it('sem filtro devolve todas com status DERIVADO + paginação', async () => {
+      await seedThree();
+      const out = await svc.listProductLicenses('aurum_tax_ncm', { limit: 10 }, NOW_AFTER_EXPIRY);
+      expect(out.total).toBe(3);
+      expect(Object.fromEntries(out.items.map((i) => [i.id, i.status]))).toEqual({
+        'l-exp': 'expired',
+        'l-ok': 'active',
+        'l-rev': 'revoked',
+      });
+      expect(out.items[0].maxDevices).toBe(3);
+      expect((out.items[0] as Record<string, unknown>).key_hash).toBeUndefined();
+      expect((out.items[0] as Record<string, unknown>).key_enc).toBeUndefined();
     });
-  }
 
-  it('prorroga na MESMA licença: preserva id, key_hash e vínculos (não cria chave nova)', async () => {
-    const prev = mkRow({ kind: 'monthly', expiresAt: new Date('2026-11-16T20:00:00.000Z'), graceUntil: new Date('2026-11-19T20:00:00.000Z') });
-    const next = mkRow({
-      kind: 'monthly',
-      expiresAt: new Date('2026-12-16T20:00:00.000Z'),
-      graceUntil: new Date('2026-12-19T20:00:00.000Z'),
+    it('filtro de status vai AO banco (não em memória pós-LIMIT: página mentirosa)', async () => {
+      await seedThree();
+      const out = await svc.listProductLicenses('aurum_tax_ncm', { status: 'expired' }, NOW_AFTER_EXPIRY);
+      expect(out.total).toBe(1);
+      expect(out.items.map((i) => i.id)).toEqual(['l-exp']);
     });
-    const { pool, calls } = extendPool(prev, next);
-    const svc = new LicensesService(pool);
-    const out = await svc.extendLicense(REAL_LICENSE_ID, 1, 'cortesia de suporte anual', 'admin:1', ACTIVE_NOW);
 
-    expect(out.license.id).toBe(prev.id); // mesma licença
-    expect(out.license.keyMasked).toBe('AURUM-••••-••••-WXYZ'); // mesma chave
-    expect(out.previousExpiresAt).toBe('2026-11-16T20:00:00.000Z');
-    expect(out.license.expiresAt).toEqual(new Date('2026-12-16T20:00:00.000Z'));
-    // graceUntil = expiresAt + 3d (GRACE_MS)
-    expect(out.license.graceUntil).toEqual(new Date(out.license.expiresAt!.getTime() + GRACE_MS));
-
-    const upd = calls.find((c) => /UPDATE licenses/.test(c.sql))!;
-    // NÃO toca id, key_hash nem key_enc — a chave do cliente continua válida.
-    expect(upd.sql).not.toMatch(/key_hash\s*=/);
-    expect(upd.sql).not.toMatch(/key_enc\s*=/);
-    expect(upd.sql).toMatch(/"expiresAt" = \$2/);
-    expect(upd.sql).toMatch(/"graceUntil" = \$3/);
-  });
-
-  it('NÃO bumps tokenVersion (decisão: prorrogar soma direito, não tira)', async () => {
-    const { pool, calls } = extendPool(mkRow({ kind: 'monthly' }), mkRow({ kind: 'monthly' }));
-    const out = await new LicensesService(pool).extendLicense(
-      REAL_LICENSE_ID, 3, 'renegociado com o cliente', 'admin:1', ACTIVE_NOW,
-    );
-    const upd = calls.find((c) => /UPDATE licenses/.test(c.sql))!;
-    // O SET não mexe em tokenVersion (aparece só no RETURNING de SELECT_COLS).
-    expect(upd.sql).not.toMatch(/"tokenVersion"\s*=/);
-    expect(out.license.tokenVersion).toBe(1); // inalterado
-    const ob = calls.find((c) => /INSERT INTO outbox_events/.test(c.sql))!;
-    expect(JSON.parse(String(ob.params[4]))).toMatchObject({ tokenVersion: 1, months: 3 });
-  });
-
-  it('licença JÁ EXPIRADA pode ser prorrogada (caso de uso do bug) — conta de agora', async () => {
-    const prev = mkRow({ kind: 'monthly', expiresAt: REAL_EXPIRES_AT, graceUntil: REAL_EXPIRES_AT });
-    const next = mkRow({ kind: 'monthly', expiresAt: new Date('2026-11-17T19:09:03.690Z'), graceUntil: new Date('2026-11-20T19:09:03.690Z') });
-    const { pool } = extendPool(prev, next);
-    const out = await new LicensesService(pool).extendLicense(
-      REAL_LICENSE_ID, 1, 'reemissao de chave vencida', 'admin:1', NOW_AFTER_EXPIRY,
-    );
-    expect(out.license.status).toBe('active'); // volta a valer na mesma chave
-    expect(out.license.id).toBe(REAL_LICENSE_ID);
-  });
-
-  it('prorrogar dentro da graça continua do vencimento anterior (sem buraco)', async () => {
-    const prev = mkRow({ kind: 'monthly', expiresAt: new Date('2026-10-20T00:00:00.000Z') });
-    const next = mkRow({ kind: 'monthly', expiresAt: new Date('2026-11-20T00:00:00.000Z') });
-    const { pool } = extendPool(prev, next);
-    const out = await new LicensesService(pool).extendLicense(
-      REAL_LICENSE_ID, 1, 'prorrogado durante a janela de graca', 'admin:1',
-      new Date('2026-10-18T00:00:00.000Z'),
-    );
-    expect(out.license.expiresAt).toEqual(new Date('2026-11-20T00:00:00.000Z'));
-  });
-
-  it('409 em revoked (terminal)', async () => {
-    const { pool, calls } = extendPool(mkRow({ status: 'revoked' }));
-    await expect(
-      new LicensesService(pool).extendLicense(REAL_LICENSE_ID, 1, 'tentativa indevida', 'admin:1'),
-    ).rejects.toBeInstanceOf(ConflictException);
-    expect(calls.some((c) => /UPDATE licenses/.test(c.sql))).toBe(false);
-  });
-
-  it('409 em lifetime (sem expiresAt) com código claro', async () => {
-    const { pool } = extendPool(mkRow({ kind: 'lifetime', expiresAt: null, graceUntil: null }));
-    await expect(
-      new LicensesService(pool).extendLicense(REAL_LICENSE_ID, 1, 'tentativa em vitalicia', 'admin:1'),
-    ).rejects.toMatchObject({ response: { code: 'LIFETIME_NO_EXTEND' } });
-  });
-
-  it('409 em pending_payment e 400 fora de 1..12 meses', async () => {
-    const { pool: p1 } = extendPool(mkRow({ status: 'pending_payment' }));
-    await expect(
-      new LicensesService(p1).extendLicense(REAL_LICENSE_ID, 1, 'antes de pagar', 'admin:1'),
-    ).rejects.toMatchObject({ response: { code: 'PENDING_NO_EXTEND' } });
-
-    const { pool: p2 } = extendPool(mkRow());
-    const svc = new LicensesService(p2);
-    for (const bad of [0, 13, 1.5]) {
-      await expect(svc.extendLicense(REAL_LICENSE_ID, bad, 'meses invalidos', 'admin:1')).rejects.toThrow();
-    }
-  });
-
-  it('UPDATE e outbox LicenseExtended na MESMA transação (prorrogação sem trilha = buraco)', async () => {
-    const { pool, client } = extendPool(mkRow());
-    await new LicensesService(pool).extendLicense(REAL_LICENSE_ID, 1, 'auditado no outbox', 'admin:7');
-    const seq = client.query.mock.calls.map((c) => String(c[0]));
-    expect(seq[0]).toBe('BEGIN');
-    expect(seq.some((s) => /UPDATE licenses/.test(s))).toBe(true);
-    expect(seq).toContain('COMMIT');
-    const ob = client.query.mock.calls.find((c) => /INSERT INTO outbox_events/.test(String(c[0])))!;
-    const obArgs = (ob[1] ?? []) as unknown[];
-    const payload = JSON.parse(String(obArgs[4])) as Record<string, unknown>;
-    expect(payload).toMatchObject({
-      licenseId: REAL_LICENSE_ID, months: 1, reason: 'auditado no outbox', actor: 'admin:7',
+    it('status inválido → 400 (não vira filtro silencioso)', async () => {
+      await expect(
+        svc.listProductLicenses('aurum_tax_ncm', { status: 'ACTIVE' }, NOW_AFTER_EXPIRY),
+      ).rejects.toThrow();
     });
-    expect(payload.previousExpiresAt).toBe(REAL_EXPIRES_AT.toISOString());
-    expect(client.release).toHaveBeenCalled();
-  });
 
-  it('trial não herda graça extra (graceUntil = expiresAt, como calcExpiry)', async () => {
-    const { pool, calls } = extendPool(mkRow({ kind: 'trial' }));
-    await new LicensesService(pool).extendLicense(REAL_LICENSE_ID, 1, 'demo prorrogada', 'admin:1');
-    const upd = calls.find((c) => /UPDATE licenses/.test(c.sql))!;
-    expect(upd.params[2]).toBe(upd.params[1]); // $2 (expiresAt) === $3 (graceUntil)
-  });
-});
-
-describe('resumeLicense emite outbox LicenseResumed (reativação visível no histórico)', () => {
-  it('grava status active + insere LicenseResumed na mesma transação', async () => {
-    const suspended = mkRow({ status: 'suspended' });
-    const resumed = mkRow({
-      status: 'active',
-      expiresAt: new Date('2027-01-01T00:00:00.000Z'),
-      graceUntil: new Date('2027-01-04T00:00:00.000Z'),
+    it('paginação: offset/limit e hasMore coerentes com o total', async () => {
+      await seedThree();
+      const out = await svc.listProductLicenses('aurum_tax_ncm', { limit: 1, offset: 1 }, NOW_AFTER_EXPIRY);
+      expect(out.items).toHaveLength(1);
+      expect(out.limit).toBe(1);
+      expect(out.offset).toBe(1);
+      expect(out.hasMore).toBe(true);
     });
-    const { pool, client } = fakePool((sql) => {
-      if (/UPDATE licenses/.test(sql)) return { rows: [resumed] };
-      if (/FROM licenses WHERE id/.test(sql)) return { rows: [suspended] };
-      return { rows: [] };
+  });
+
+  describe('listLicenses', () => {
+    it('exige ao menos um filtro (sem dump)', async () => {
+      await expect(svc.listLicenses(undefined, undefined, {})).rejects.toThrow();
     });
-    const out = await new LicensesService(pool).resumeLicense(REAL_LICENSE_ID, 'cliente quitou o debito', 'admin:1');
-    expect(out.status).toBe('active');
 
-    const seq = client.query.mock.calls.map((c) => String(c[0]));
-    expect(seq[0]).toBe('BEGIN');
-    expect(seq.some((s) => s.includes("status = 'active'"))).toBe(true);
-    const ob = client.query.mock.calls.find((c) => /INSERT INTO outbox_events/.test(String(c[0])))!;
-    const obArgs = (ob[1] ?? []) as unknown[];
-    expect(obArgs[3]).toBe('LicenseResumed'); // 4º param = type
-    expect(JSON.parse(String(obArgs[4]))).toMatchObject({ reason: 'cliente quitou o debito', actor: 'admin:1' });
-  });
-});
-
-describe('GET /v1/products/:code/licenses — listagem com status efetivo', () => {
-  const rows = [
-    mkRow({ id: 'l-exp', status: 'active', expiresAt: REAL_EXPIRES_AT, graceUntil: REAL_EXPIRES_AT }),
-    mkRow({ id: 'l-ok', status: 'active', expiresAt: new Date('2027-01-01T00:00:00.000Z') }),
-    mkRow({ id: 'l-rev', status: 'revoked' }),
-  ];
-
-  function listPool() {
-    return fakePool((sql) => (sql.startsWith('SELECT count(*)') ? { rows: [{ n: rows.length }] } : { rows }));
-  }
-
-  it('sem filtro devolve todas com status DERIVADO + paginação', async () => {
-    const { pool, sqlOf } = listPool();
-    const out = await new LicensesService(pool).listProductLicenses('aurum_tax_ncm', { limit: 10 }, NOW_AFTER_EXPIRY);
-    expect(out.total).toBe(3);
-    expect(out.items.map((i) => [i.id, i.status])).toEqual([
-      ['l-exp', 'expired'],
-      ['l-ok', 'active'],
-      ['l-rev', 'revoked'],
-    ]);
-    const sel = sqlOf(/LIMIT/)!.sql;
-    expect(sel).toContain('"maxDevices"');
-    expect(sel).toContain('LIMIT $2 OFFSET $3');
-    expect((out.items[0] as Record<string, unknown>).key_hash).toBeUndefined();
+    it('filtra por titular/produto e por status efetivo', async () => {
+      await createLicense({
+        id: 'l1',
+        ownerType: 'CUSTOMER',
+        ownerId: 'u1',
+        productId: 'P1',
+        key_hash: '1'.repeat(64),
+        expiresAt: new Date('2027-01-01T00:00:00.000Z'),
+        graceUntil: new Date('2027-01-04T00:00:00.000Z'),
+      });
+      await createLicense({
+        id: 'l2',
+        ownerType: 'CUSTOMER',
+        ownerId: 'u1',
+        productId: 'P1',
+        key_hash: '2'.repeat(64),
+        expiresAt: REAL_EXPIRES_AT,
+        graceUntil: REAL_EXPIRES_AT,
+      });
+      const all = await svc.listLicenses('CUSTOMER', 'u1', {}, NOW_AFTER_EXPIRY);
+      expect(all).toHaveLength(2);
+      const expired = await svc.listLicenses('CUSTOMER', 'u1', { status: 'expired' }, NOW_AFTER_EXPIRY);
+      expect(expired.map((l) => l.id)).toEqual(['l2']);
+      const byProduct = await svc.listLicenses(undefined, undefined, { productId: 'P1' }, NOW_AFTER_EXPIRY);
+      expect(byProduct).toHaveLength(2);
+    });
   });
 
-  it('filtro de status vai AO SQL (não em memória pós-LIMIT: página mentirosa)', async () => {
-    const { pool, sqlOf } = listPool();
-    const out = await new LicensesService(pool).listProductLicenses(
-      'aurum_tax_ncm', { status: 'expired' }, NOW_AFTER_EXPIRY,
-    );
-    const where = sqlOf(/SELECT count/)!.sql;
-    expect(where).toContain(`"expiresAt" < $2`);
-    expect(where).toContain(`"graceUntil" < $2`);
-    expect(where).toContain(`status = 'active'`);
-    // Portão final em JS: nada sai com status ≠ pedido.
-    expect(out.items.every((i) => i.status === 'expired')).toBe(true);
-  });
-});
-
-describe('statusSqlPredicate — status persistido vs derivado', () => {
-  const now = '2026-10-17T19:09:03.690Z';
-  it.each([
-    ['pending_payment', `status = 'pending_payment'`],
-    ['suspended', `status = 'suspended'`],
-    ['revoked', `status = 'revoked'`],
-  ])('persistido %s → igualdade exata', (status, want) => {
-    expect(statusSqlPredicate(status, now)).toBe(want);
-  });
-
-  it('active = cru active E não vencido (vitalícia inclusa), boundary inclusiva', () => {
-    const p = statusSqlPredicate('active', '$1');
-    expect(p).toContain(`status = 'active'`);
-    expect(p).toContain(`"expiresAt" IS NULL OR "expiresAt" >= $1`);
+  describe('effectiveStatus — fronteira (exatamente expiresAt / graceUntil)', () => {
+    const base = { status: 'active', expiresAt: REAL_EXPIRES_AT, graceUntil: null as Date | null };
+    it('exatamente expiresAt → "active" (boundary inclusiva)', () => {
+      expect(effectiveStatus(base, REAL_EXPIRES_AT)).toBe('active');
+    });
+    it('1ms depois de expiresAt sem graça → "expired"', () => {
+      expect(effectiveStatus(base, new Date(REAL_EXPIRES_AT.getTime() + 1))).toBe('expired');
+    });
+    it('exatamente graceUntil → "grace"', () => {
+      const g = new Date(REAL_EXPIRES_AT.getTime() + 60_000);
+      const row = { status: 'active', expiresAt: REAL_EXPIRES_AT, graceUntil: g };
+      expect(effectiveStatus(row, g)).toBe('grace');
+    });
+    it('1ms depois de graceUntil → "expired"', () => {
+      const g = new Date(REAL_EXPIRES_AT.getTime() + 60_000);
+      const row = { status: 'active', expiresAt: REAL_EXPIRES_AT, graceUntil: g };
+      expect(effectiveStatus(row, new Date(g.getTime() + 1))).toBe('expired');
+    });
+    it('terminais nunca regridem por tempo', () => {
+      for (const s of ['suspended', 'revoked', 'pending_payment'] as const) {
+        expect(effectiveStatus({ status: s, expiresAt: REAL_EXPIRES_AT, graceUntil: REAL_EXPIRES_AT }, NOW_AFTER_EXPIRY)).toBe(s);
+      }
+    });
   });
 
-  it('grace = venceu mas dentro da janela (boundary inclusiva)', () => {
-    const p = statusSqlPredicate('grace', '$1');
-    expect(p).toContain(`"expiresAt" < $1`);
-    expect(p).toContain(`"graceUntil" >= $1`);
-  });
+  describe('statusSqlPredicate — status persistido vs derivado', () => {
+    const now = '2026-10-17T19:09:03.690Z';
+    it.each([
+      ['pending_payment', `status = 'pending_payment'`],
+      ['suspended', `status = 'suspended'`],
+      ['revoked', `status = 'revoked'`],
+    ])('persistido %s → igualdade exata', (status, want) => {
+      expect(statusSqlPredicate(status, now)).toBe(want);
+    });
 
-  it('expired = venceu E sem graça (ou graça vencida)', () => {
-    const p = statusSqlPredicate('expired', '$1');
-    expect(p).toContain(`"expiresAt" < $1`);
-    expect(p).toContain(`"graceUntil" IS NULL OR "graceUntil" < $1`);
-  });
+    it('active = cru active E não vencido (vitalícia inclusa), boundary inclusiva', () => {
+      const p = statusSqlPredicate('active', '$1');
+      expect(p).toContain(`status = 'active'`);
+      expect(p).toContain(`"expiresAt" IS NULL OR "expiresAt" >= $1`);
+    });
 
-  it('status desconhecido → 400 (não vira SQL silencioso)', () => {
-    expect(() => statusSqlPredicate('ACTIVE', now)).toThrow();
-    expect(() => statusSqlPredicate("' OR 1=1", now)).toThrow();
+    it('grace = venceu mas dentro da janela (boundary inclusiva)', () => {
+      const p = statusSqlPredicate('grace', '$1');
+      expect(p).toContain(`"expiresAt" < $1`);
+      expect(p).toContain(`"graceUntil" >= $1`);
+    });
+
+    it('expired = venceu E sem graça (ou graça vencida)', () => {
+      const p = statusSqlPredicate('expired', '$1');
+      expect(p).toContain(`"expiresAt" < $1`);
+      expect(p).toContain(`"graceUntil" IS NULL OR "graceUntil" < $1`);
+    });
+
+    it('status desconhecido → 400 (não vira SQL silencioso)', () => {
+      expect(() => statusSqlPredicate('ACTIVE', now)).toThrow();
+      expect(() => statusSqlPredicate("' OR 1=1", now)).toThrow();
+    });
   });
 });

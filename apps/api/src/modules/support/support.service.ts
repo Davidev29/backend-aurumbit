@@ -1,19 +1,19 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import {
+  Prisma,
+  type ChatConversationStatus as PbConversationStatus,
+  type ChatMessageStatus as PbMessageStatus,
+  type ChatSender as PbSender,
+} from '@prisma/client';
 import { Subject } from 'rxjs';
-import type {
-  ChatConversation,
-  ChatEvent,
-  ChatMessage,
-  ChatOrigin,
-  ChatSender,
-  ChatStatus,
-} from './support.types';
+import { PrismaService } from '../../common/prisma/prisma.service';
+import type { ChatConversation, ChatEvent, ChatMessage, ChatOrigin, ChatSender, ChatStatus } from './support.types';
 
 // Canal de atendimento em tempo real (ponte portal ↔ admin).
 // - Fonte primária: memória (latência zero, SSE instantâneo).
-// - Persistência PG: best-effort em `communications.chat_*` (quando as tabelas
-//   existirem — migração `0002_chat`). Sem tabela = segue em memória, sem throw.
+// - Persistência: best-effort via Prisma em `CommunicationsChatConversation`/
+//   `CommunicationsChatMessage` (memória segue valendo se o banco falhar).
 // - Eventos: `message` (persistente), `typing` (transiente, TTL 3s no client),
 //   `read` (duplo check), `presence` (online), `conversation` (upsert p/ lista admin).
 // - LGPD: guarda só nome + e-mail mascarado do visitante; corpo da mensagem é
@@ -50,6 +50,18 @@ function lowerStatus(v: unknown): ChatStatus {
 function lowerSender(v: unknown): ChatSender {
   const s = String(v ?? '').toLowerCase();
   return s === 'agent' || s === 'system' ? s : 'visitor';
+}
+
+function upperStatus(v: ChatStatus): PbConversationStatus {
+  return v.toUpperCase() as PbConversationStatus;
+}
+
+function upperSender(v: ChatSender): PbSender {
+  return v.toUpperCase() as PbSender;
+}
+
+function upperMsgStatus(v: ChatMessage['status']): PbMessageStatus {
+  return v.toUpperCase() as PbMessageStatus;
 }
 
 function lowerMsgStatus(v: unknown): ChatMessage['status'] {
@@ -101,11 +113,24 @@ export class SupportService implements OnModuleInit {
   private readonly streams = new Map<string, Subject<ChatEvent>>();
   private readonly globalStream = new Subject<ChatEvent>();
   private readonly typing = new Map<string, Map<ChatSender, number>>();
+  /** Cadeia FIFO das escritas best-effort (ordem conversa → mensagem → arquivo). */
+  private writeChain: Promise<unknown> = Promise.resolve();
 
-  // Hidrata a memória a partir do PG no boot (o realtime continua em
-  // memória; sem tabela/linhas, segue vazio sem throw).
+  constructor(private readonly prisma: PrismaService) {}
+
+  // Hidrata a memória a partir do banco no boot (o realtime continua em
+  // memória; sem linhas, segue vazio sem throw).
   async onModuleInit(): Promise<void> {
     await this.hydrateBestEffort();
+  }
+
+  /** Aguarda as persistências em voo (determinístico em teste/shutdown). */
+  async flush(): Promise<void> {
+    await this.writeChain;
+  }
+
+  private enqueue(task: () => Promise<unknown>): void {
+    this.writeChain = this.writeChain.then(task, task).catch(() => undefined);
   }
 
   // ---- conversas ----
@@ -154,9 +179,10 @@ export class SupportService implements OnModuleInit {
       );
     }
     this.emitConversation(conversation);
-    void this.persistConversationBestEffort(conversation)
-      .then(() => this.persistMessageBestEffort(seed))
-      .catch(() => undefined);
+    this.enqueue(async () => {
+      await this.persistConversationBestEffort(conversation);
+      await this.persistMessageBestEffort(seed);
+    });
     return { conversation: this.publicConversation(conversation), token: guestToken };
   }
 
@@ -197,7 +223,7 @@ export class SupportService implements OnModuleInit {
     if (patch.assignee !== undefined) c.assignee = patch.assignee;
     c.updatedAt = nowIso();
     this.emitConversation(c);
-    void this.persistConversationBestEffort(c);
+    this.enqueue(() => this.persistConversationBestEffort(c));
     return this.publicConversation(c);
   }
 
@@ -211,7 +237,7 @@ export class SupportService implements OnModuleInit {
     c.archivedAt = archived ? nowIso() : null;
     c.updatedAt = nowIso();
     this.emitConversation(c);
-    void this.persistArchivedBestEffort(c);
+    this.enqueue(() => this.persistConversationBestEffort(c));
     return this.publicConversation(c);
   }
 
@@ -231,7 +257,7 @@ export class SupportService implements OnModuleInit {
       cleanStr(input.authorName ?? '', MAX_NAME) ||
       (sender === 'agent' ? 'Atendimento' : sender === 'system' ? 'Atendimento AurumBit' : c.visitorName);
     const msg = this.appendMessageInternal(c, sender, author, body);
-    void this.persistMessageBestEffort(msg);
+    this.enqueue(() => this.persistMessageBestEffort(msg));
     return msg;
   }
 
@@ -345,165 +371,109 @@ export class SupportService implements OnModuleInit {
     return { ...rest, guestToken: '' } as ChatConversation;
   }
 
-  // Persistência best-effort (nunca quebra o realtime se a tabela não existir).
-  // Enums do PG são UPPER (`OPEN`, `VISITOR`...); o domínio em memória é lower.
+  // Persistência best-effort via Prisma (nunca quebra o realtime se o banco falhar).
   private async persistConversationBestEffort(c: ChatConversation): Promise<void> {
     try {
-      const pool = this.optionalPool();
-      if (!pool) return;
-      await pool.query(
-        `INSERT INTO chat_conversations (id, "guestToken", "visitorName", "visitorEmail", origin, triage, status, assignee, "customerId", "lastMessageAt", "createdAt", "updatedAt")
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-         ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, assignee = EXCLUDED.assignee, "lastMessageAt" = EXCLUDED."lastMessageAt", "updatedAt" = EXCLUDED."updatedAt"`,
-        [
-          c.id,
-          c.guestToken,
-          c.visitorName,
-          c.visitorEmail,
-          c.origin,
-          JSON.stringify(c.triage ?? null),
-          c.status.toUpperCase(),
-          c.assignee,
-          c.customerId,
-          c.lastMessageAt,
-          c.createdAt,
-          c.updatedAt,
-        ],
-      );
+      await this.prisma.communicationsChatConversation.upsert({
+        where: { id: c.id },
+        create: {
+          id: c.id,
+          guestToken: c.guestToken,
+          visitorName: c.visitorName,
+          visitorEmail: c.visitorEmail,
+          origin: c.origin,
+          triage: c.triage ? { topic: c.triage.topic, label: c.triage.label } : Prisma.JsonNull,
+          status: upperStatus(c.status),
+          assignee: c.assignee,
+          customerId: c.customerId,
+          lastMessageAt: new Date(c.lastMessageAt),
+          createdAt: new Date(c.createdAt),
+          updatedAt: new Date(c.updatedAt),
+          archivedAt: c.archivedAt ? new Date(c.archivedAt) : null,
+        },
+        update: {
+          status: upperStatus(c.status),
+          assignee: c.assignee,
+          lastMessageAt: new Date(c.lastMessageAt),
+          updatedAt: new Date(c.updatedAt),
+          archivedAt: c.archivedAt ? new Date(c.archivedAt) : null,
+        },
+      });
     } catch {
-      /* tabela ausente em dev — memória segue valendo */
-    }
-  }
-
-  /**
-   * Persiste só o arquivamento em statement isolado: se a coluna `archivedAt`
-   * não existir (migração `0003` pendente), só este UPDATE falha em silêncio —
-   * nunca quebra a persistência da conversa/mensagem.
-   */
-  private async persistArchivedBestEffort(c: ChatConversation): Promise<void> {
-    try {
-      const pool = this.optionalPool();
-      if (!pool) return;
-      await pool.query('UPDATE chat_conversations SET "archivedAt" = $2, "updatedAt" = $3 WHERE id = $1', [
-        c.id,
-        c.archivedAt,
-        c.updatedAt,
-      ]);
-    } catch {
-      /* coluna ausente — memória segue valendo */
+      /* banco indisponível — memória segue valendo */
     }
   }
 
   private async persistMessageBestEffort(m: ChatMessage): Promise<void> {
     try {
-      const pool = this.optionalPool();
-      if (!pool) return;
-      await pool.query(
-        `INSERT INTO chat_messages (id, "conversationId", sender, "authorName", body, status, "createdAt")
-         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING`,
-        [m.id, m.conversationId, m.sender.toUpperCase(), m.authorName, m.body, m.status.toUpperCase(), m.createdAt],
-      );
+      await this.prisma.communicationsChatMessage.create({
+        data: {
+          id: m.id,
+          conversationId: m.conversationId,
+          sender: upperSender(m.sender),
+          authorName: m.authorName,
+          body: m.body,
+          status: upperMsgStatus(m.status),
+          createdAt: new Date(m.createdAt),
+        },
+      });
     } catch {
-      /* noop */
+      /* duplicado/banco indisponível */
     }
   }
 
   // Hidratação best-effort no boot: reconstrói mapas + streams a partir das
-  // linhas persistidas (retenção do domínio). Falha silenciosa = memória vazia.
+  // linhas persistidas. Falha silenciosa = memória vazia (o realtime continua).
   private async hydrateBestEffort(): Promise<void> {
     try {
-      const pool = this.optionalPool();
-      if (!pool) return;
-      const convRes = (await pool.query(
-        `SELECT id, "guestToken", "visitorName", "visitorEmail", origin, triage, status, assignee, "customerId", "lastMessageAt", "createdAt", "updatedAt"
-         FROM chat_conversations ORDER BY "lastMessageAt" DESC LIMIT 200`,
-      )) as { rows: Array<Record<string, unknown>> };
-      const rows = Array.isArray(convRes?.rows) ? convRes.rows : [];
+      const rows = await this.prisma.communicationsChatConversation.findMany({
+        orderBy: { lastMessageAt: 'desc' },
+        take: 200,
+      });
       if (rows.length === 0) return;
-      const ids = rows.map((r) => String(r.id));
-      const msgRes = (await pool.query(
-        `SELECT id, "conversationId", sender, "authorName", body, status, "createdAt"
-         FROM chat_messages WHERE "conversationId" = ANY($1) ORDER BY "createdAt" ASC`,
-        [ids],
-      )) as { rows: Array<Record<string, unknown>> };
-      const msgRows = Array.isArray(msgRes?.rows) ? msgRes.rows : [];
+      const ids = rows.map((r) => r.id);
+      const msgRows = await this.prisma.communicationsChatMessage.findMany({
+        where: { conversationId: { in: ids } },
+        orderBy: { createdAt: 'asc' },
+      });
       const byConv = new Map<string, ChatMessage[]>();
       for (const r of msgRows) {
-        const cid = String(r.conversationId);
-        const list = byConv.get(cid) ?? [];
-        const msg: ChatMessage = {
-          id: String(r.id),
-          conversationId: cid,
+        const list = byConv.get(r.conversationId) ?? [];
+        list.push({
+          id: r.id,
+          conversationId: r.conversationId,
           sender: lowerSender(r.sender),
-          authorName: typeof r.authorName === 'string' ? r.authorName : '',
-          body: typeof r.body === 'string' ? r.body : '',
+          authorName: r.authorName,
+          body: r.body,
           status: lowerMsgStatus(r.status),
           createdAt: isoOf(r.createdAt),
-        };
-        list.push(msg);
-        byConv.set(cid, list);
+        });
+        byConv.set(r.conversationId, list);
       }
       for (const r of rows) {
-        const id = String(r.id);
-        const msgs = byConv.get(id) ?? [];
-        const conversation: ChatConversation = {
-          id,
-          guestToken: typeof r.guestToken === 'string' ? r.guestToken : '',
-          visitorName: typeof r.visitorName === 'string' && r.visitorName ? r.visitorName : 'Visitante',
-          visitorEmail: typeof r.visitorEmail === 'string' ? r.visitorEmail : null,
+        const msgs = byConv.get(r.id) ?? [];
+        this.conversations.set(r.id, {
+          id: r.id,
+          guestToken: r.guestToken,
+          visitorName: r.visitorName || 'Visitante',
+          visitorEmail: r.visitorEmail,
           origin: lowerOrigin(r.origin),
           triage: lowerTriage(r.triage),
           status: lowerStatus(r.status),
-          assignee: typeof r.assignee === 'string' ? r.assignee : null,
-          customerId: typeof r.customerId === 'string' ? r.customerId : null,
+          assignee: r.assignee,
+          customerId: r.customerId,
           lastMessageAt: isoOf(r.lastMessageAt),
           unreadAgent: msgs.filter((m) => m.sender === 'visitor' && m.status !== 'read').length,
           unreadVisitor: msgs.filter((m) => m.sender !== 'visitor' && m.status !== 'read').length,
           createdAt: isoOf(r.createdAt),
           updatedAt: isoOf(r.updatedAt),
-          archivedAt: null,
-        };
-        this.conversations.set(id, conversation);
-        this.messages.set(id, msgs);
-        this.streams.set(id, new Subject<ChatEvent>());
-      }
-      // Overlay do arquivamento em query isolada: sem a coluna (migração 0003
-      // pendente) este SELECT falha sozinho e o histórico acima segue válido.
-      try {
-        const pool = this.optionalPool();
-        if (pool) {
-          const archRes = (await pool.query('SELECT id, "archivedAt" FROM chat_conversations')) as {
-            rows: Array<Record<string, unknown>>;
-          };
-          for (const r of Array.isArray(archRes?.rows) ? archRes.rows : []) {
-            const c = this.conversations.get(String(r.id));
-            if (c && r.archivedAt) c.archivedAt = isoOf(r.archivedAt);
-          }
-        }
-      } catch {
-        /* sem coluna — tudo segue não-arquivado */
+          archivedAt: r.archivedAt ? isoOf(r.archivedAt) : null,
+        });
+        this.messages.set(r.id, msgs);
+        this.streams.set(r.id, new Subject<ChatEvent>());
       }
     } catch {
       /* boot nunca quebra por causa do histórico */
-    }
-  }
-
-  private optionalPool(): { query: (text: string, params?: unknown[]) => Promise<unknown> } | null {
-    try {
-      // Lazy: só cria pool se a env existir; sem banco = null (memória).
-      const conn = process.env.DATABASE_URL_COMMUNICATIONS;
-      if (!conn) return null;
-      // Import tardio p/ não quebrar testes sem `pg`.
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { Pool } = require('pg') as typeof import('pg');
-      const g = globalThis as unknown as { __supportPool?: import('pg').Pool };
-      if (!g.__supportPool) {
-        g.__supportPool = new Pool({ connectionString: conn, max: 2, connectionTimeoutMillis: 1500, idleTimeoutMillis: 10_000 });
-        g.__supportPool.on('error', () => null);
-      }
-      return g.__supportPool;
-    } catch {
-      return null;
     }
   }
 }

@@ -1,28 +1,25 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import {
   OUTBOX_RELAY_BATCH,
   OUTBOX_RELAY_DOMAINS,
-  RelayQueue,
-  RelaySqlRunner,
+  type RelayQueue,
+  prismaOutboxStore,
   relayOutboxBatch,
-  transactionalRelaySqlRunner,
 } from '../../common/outbox/outbox-relay';
-import { BILLING_POOL } from './billing-pool.provider';
-import { Pool } from 'pg';
+import { PrismaService } from '../../common/prisma/prisma.service';
 
-// Relay billing (Fase 4). Drena `billing.outbox_events` → fila com
+// Relay billing (Fase 4). Drena `BillingOutboxEvent` → fila com
 // `jobId = eventId`; marca `published` após enfileirar. Outros domínios usam o
-// mesmo helper `relayOutboxBatch` com o próprio Pool (ver OUTBOX_RELAY_DOMAINS).
+// mesmo helper `relayOutboxBatch` com o próprio model (ver OUTBOX_RELAY_MODELS).
 // A fila real é injetada no boot; sem fila disponível o tick é no-op registrado.
-// Purge 30d: TODO job agendado — ver `buildPurgeSql` + RUNBOOK billing §5.
 
 @Injectable()
 export class BillingOutboxRelayService {
   private readonly log = new Logger(BillingOutboxRelayService.name);
-  private readonly db: RelaySqlRunner;
+  private readonly store;
 
-  constructor(@Inject(BILLING_POOL) private readonly pool: Pool) {
-    this.db = transactionalRelaySqlRunner(pool);
+  constructor(prisma: PrismaService) {
+    this.store = prismaOutboxStore(prisma, 'billingOutboxEvent');
   }
 
   domains(): readonly string[] {
@@ -33,11 +30,7 @@ export class BillingOutboxRelayService {
     queue: RelayQueue,
     limit = OUTBOX_RELAY_BATCH,
   ): Promise<{ claimed: number; published: number; eventIds: string[] }> {
-    const out = await relayOutboxBatch(
-      this.db,
-      queue,
-      { limit },
-    );
+    const out = await relayOutboxBatch(this.store, queue, { limit });
     this.log.log(`outbox relay billing: ${out.published}/${out.claimed} publicados`);
     return out;
   }

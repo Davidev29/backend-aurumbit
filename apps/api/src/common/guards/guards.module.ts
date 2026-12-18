@@ -6,7 +6,7 @@ import { InMemoryMembershipLookup, MEMBERSHIP_LOOKUP } from '../auth/membership-
 import { CustomerScopeGuard } from './customer-scope.guard';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { MfaGuard } from './mfa.guard';
-import { PgSessionLookup } from '../auth/pg-session-lookup';
+import { PrismaSessionLookup } from '../auth/prisma-session-lookup';
 import { RolesGuard } from './roles.guard';
 import { SessionGuard } from './session.guard';
 import { VerifiedEmailGuard } from './verified-email.guard';
@@ -29,11 +29,11 @@ import { VerifiedEmailGuard } from './verified-email.guard';
 @Module({
   providers: [
     JwtService,
-    // `SESSION_LOOKUP`: sessões reais em PG por padrão (lazy, sem DB = deny);
-    // testes/CI sem Postgres usam `AUTH_REPO=memory` (mesma convenção de auth.module).
+    // `SESSION_LOOKUP`: sessões reais via Prisma/SQLite por padrão;
+    // testes/CI usam `AUTH_REPO=memory` (mesma convenção de auth.module).
     {
       provide: SESSION_LOOKUP,
-      useClass: process.env.AUTH_REPO === 'memory' ? InMemorySessionLookup : PgSessionLookup,
+      useClass: process.env.AUTH_REPO === 'memory' ? InMemorySessionLookup : PrismaSessionLookup,
     },
     { provide: MEMBERSHIP_LOOKUP, useClass: InMemoryMembershipLookup },
     // Classes registradas p/ injeção/export; APP_GUARD abaixo cria as

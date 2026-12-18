@@ -1,6 +1,8 @@
 // Testes da reconciliação (Fase 4, PROJECT.md §5).
-// Sem PG/Rede/Asaas: fakes em memória.
+// Transições puras + runOnce contra SQLite real (Prisma); sem rede/Asaas.
 
+import type { Prisma } from '@prisma/client';
+import { createTestDb, type TestDb } from '../../common/testing/sqlite-test-db';
 import { BillingReconciliationCron } from './reconcile.cron';
 import { BillingReconciliationService, ReconMetrics } from './reconcile.service';
 import {
@@ -15,42 +17,7 @@ import {
 } from './reconcile.transitions';
 import { InMemoryWebhookQueue } from './webhook.queue';
 
-interface PendingRow {
-  externalId: string;
-  status: string;
-  amountCents: number;
-  createdAt: string;
-}
-
-function makeFakeDb(pendings: PendingRow[], existing: string[] = []) {
-  const calls: Array<{ sql: string; params?: unknown[] }> = [];
-  return {
-    calls,
-    async query(sql: string, params?: unknown[]) {
-      calls.push({ sql, params });
-      if (sql.includes("status IN ('PENDING', 'FAILED')")) {
-        const [cutoff, limit, offset] = params as [string, number, number];
-        const rows = pendings
-          .filter((p) => p.createdAt >= cutoff)
-          .slice(offset, offset + limit)
-          .map((p) => ({
-            id: `db-${p.externalId}`,
-            externalId: p.externalId,
-            status: p.status,
-            amountCents: p.amountCents,
-            createdAt: p.createdAt,
-          }));
-        return { rowCount: rows.length, rows };
-      }
-      if (sql.includes('FROM payments WHERE provider')) {
-        const id = String(params?.[0]);
-        const found = pendings.some((p) => p.externalId === id) || existing.includes(id);
-        return found ? { rowCount: 1, rows: [{ id }] } : { rowCount: 0, rows: [] };
-      }
-      return { rowCount: 0, rows: [] };
-    },
-  };
-}
+jest.setTimeout(30_000);
 
 function makeAsaas(
   remote: Record<string, { status: string; valueCents: number }>,
@@ -148,46 +115,60 @@ describe('comparePayment', () => {
   });
 });
 
-describe('runOnce (hourly <7d / daily 30d)', () => {
-  const pendings: PendingRow[] = [
-    {
-      externalId: 'payA',
-      status: 'PENDING',
-      amountCents: 10000,
-      createdAt: '2026-10-09T10:00:00.000Z',
-    }, // remoto CONFIRMED → recon
-    {
-      externalId: 'payB',
-      status: 'PENDING',
-      amountCents: 5000,
-      createdAt: '2026-10-09T11:00:00.000Z',
-    }, // remoto PENDING → noop
-    {
-      externalId: 'payC',
-      status: 'PENDING',
-      amountCents: 7000,
-      createdAt: '2026-10-09T12:00:00.000Z',
-    }, // valor diverge → alerta
-    {
-      externalId: 'payOld',
-      status: 'PENDING',
-      amountCents: 100,
-      createdAt: '2026-09-15T10:00:00.000Z',
-    }, // fora da janela hourly, dentro da daily
-  ];
+describe('runOnce (hourly <7d / daily 30d) — SQLite real', () => {
+  let db: TestDb;
+
+  beforeAll(async () => {
+    db = await createTestDb();
+  });
+
+  afterAll(async () => {
+    await db.cleanup();
+  });
+
+  beforeEach(async () => {
+    await db.prisma.billingPayment.deleteMany();
+  });
+
+  const seedPayment = (over: Partial<Prisma.BillingPaymentUncheckedCreateInput> & {
+    externalId: string;
+    createdAt: string;
+  }) => {
+    const { externalId, createdAt, ...rest } = over;
+    return db.prisma.billingPayment.create({
+      data: {
+        id: `db-${externalId}`,
+        provider: 'ASAAS',
+        externalId,
+        customerId: 'cust-1',
+        amountCents: 100,
+        status: 'PENDING',
+        idempotencyKey: `key-${externalId}`,
+        createdAt: new Date(createdAt),
+        ...rest,
+      },
+    });
+  };
+
   const remote = {
     payA: { status: 'CONFIRMED', valueCents: 10000 },
     payB: { status: 'PENDING', valueCents: 5000 },
     payC: { status: 'CONFIRMED', valueCents: 6999 },
     payOld: { status: 'CONFIRMED', valueCents: 100 },
   };
-  const extra = [{ id: 'payGhost', status: 'CONFIRMED', valueCents: 1 }]; // só no Asaas → divergência
+
+  beforeEach(async () => {
+    await seedPayment({ externalId: 'payA', status: 'PENDING', amountCents: 10000, createdAt: '2026-10-09T10:00:00.000Z' }); // remoto CONFIRMED → recon
+    await seedPayment({ externalId: 'payB', status: 'PENDING', amountCents: 5000, createdAt: '2026-10-09T11:00:00.000Z' }); // remoto PENDING → noop
+    await seedPayment({ externalId: 'payC', status: 'PENDING', amountCents: 7000, createdAt: '2026-10-09T12:00:00.000Z' }); // valor diverge → alerta
+    await seedPayment({ externalId: 'payOld', status: 'PENDING', amountCents: 100, createdAt: '2026-09-15T10:00:00.000Z' }); // fora da janela hourly, dentro da daily
+  });
 
   it('hourly: reconcilia via evento sintético no mesmo pipeline; diverge com alerta+métrica', async () => {
-    const db = makeFakeDb(pendings);
     const queue = new InMemoryWebhookQueue();
     const metrics = makeMetrics();
-    const svc = new BillingReconciliationService(db, queue, makeAsaas(remote, extra)).withMetrics(
+    const extra = [{ id: 'payGhost', status: 'CONFIRMED', valueCents: 1 }]; // só no Asaas → divergência
+    const svc = new BillingReconciliationService(db.prisma, queue, makeAsaas(remote, extra)).withMetrics(
       metrics,
     );
     const out = await svc.runOnce({ now: NOW, windowDays: HOURLY_WINDOW_DAYS });
@@ -198,8 +179,8 @@ describe('runOnce (hourly <7d / daily 30d)', () => {
     expect(out.remoteOnly).toBe(1);
     const reconJobs = queue.added.filter((a) => a.data.kind === 'reconciliation');
     expect(reconJobs).toHaveLength(1);
-    expect(reconJobs[0].data.eventId).toBe('recon:payA:2026-10-10');
-    expect(reconJobs[0].opts).toMatchObject({ jobId: 'recon:payA:2026-10-10' }); // jobId = eventId
+    expect(reconJobs[0]!.data.eventId).toBe('recon:payA:2026-10-10');
+    expect(reconJobs[0]!.opts).toMatchObject({ jobId: 'recon:payA:2026-10-10' }); // jobId = eventId
     const names = metrics.calls.map((c) => c.n);
     expect(names).toContain('billing.recon.checked');
     expect(names).toContain('billing.recon.completed');
@@ -207,9 +188,8 @@ describe('runOnce (hourly <7d / daily 30d)', () => {
   });
 
   it('daily 30d inclui o antigo', async () => {
-    const db = makeFakeDb(pendings);
     const queue = new InMemoryWebhookQueue();
-    const svc = new BillingReconciliationService(db, queue, makeAsaas(remote, [])).withMetrics(
+    const svc = new BillingReconciliationService(db.prisma, queue, makeAsaas(remote, [])).withMetrics(
       makeMetrics(),
     );
     const out = await svc.runOnce({ now: NOW, windowDays: DAILY_WINDOW_DAYS });

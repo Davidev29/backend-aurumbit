@@ -1,49 +1,53 @@
+import type { Prisma } from '@prisma/client';
+import { createTestDb, type TestDb } from '../../common/testing/sqlite-test-db';
 import {
   SECURITY_EVENT_TYPES,
-  __setSecurityEventPoolForTests,
+  __setSecurityEventSinkForTests,
   emitSecurityEvent,
   sanitizeSecurityMetadata,
+  type SecurityEventSink,
 } from './security-events';
 
-// E7 (Fase 9) — helper de security_events: só INSERT, metadata sem PII,
-// vocabulário fechado em 6 tipos, nunca quebra o chamador.
+jest.setTimeout(30_000);
 
-function mockPool(handler?: (sql: string, params?: unknown[]) => void) {
-  const queries: Array<{ sql: string; params?: unknown[] }> = [];
-  const pool = {
-    query: async (sql: string, params?: unknown[]) => {
-      queries.push({ sql, params });
-      handler?.(sql, params);
-      return { rows: [], rowCount: 1 };
+// Trilha de segurança: só INSERT, metadata sem PII, vocabulário fechado em 6
+// tipos e nunca quebra o chamador.
+
+function fakeSink() {
+  const writes: Array<Parameters<SecurityEventSink['write']>[0]> = [];
+  const sink: SecurityEventSink = {
+    write: async (input) => {
+      writes.push(input);
     },
   };
-  return { pool, queries };
+  return { sink, writes };
 }
 
-describe('security-events — vocabulário fechado (6 tipos)', () => {
+describe('security-events', () => {
+  let db: TestDb;
+
+  beforeAll(async () => {
+    db = await createTestDb();
+  });
+  afterAll(async () => {
+    await db.cleanup();
+  });
+  afterEach(() => {
+    __setSecurityEventSinkForTests(undefined);
+  });
+
   it('expõe exatamente os 6 tipos do CHECK do DDL', () => {
     expect([...SECURITY_EVENT_TYPES].sort()).toEqual(
-      [
-        'CLONE_SUSPECT',
-        'DEVICE_BLOCKED',
-        'KEY_REVEALED',
-        'LOGIN_FAILED',
-        'MFA_FAILED',
-        'TOKEN_ROTATED',
-      ].sort(),
+      ['CLONE_SUSPECT', 'DEVICE_BLOCKED', 'KEY_REVEALED', 'LOGIN_FAILED', 'MFA_FAILED', 'TOKEN_ROTATED'].sort(),
     );
   });
 
   it('tipo fora do vocabulário → throw (fail-fast de programador)', async () => {
-    const { pool, queries } = mockPool();
-    await expect(
-      emitSecurityEvent(pool, { type: 'HACKED' as never }),
-    ).rejects.toThrow(/inválido/);
-    expect(queries).toHaveLength(0);
+    const { sink, writes } = fakeSink();
+    await expect(emitSecurityEvent(sink, { type: 'HACKED' as never })).rejects.toThrow(/inválido/);
+    expect(writes).toHaveLength(0);
   });
-});
 
-describe('security-events — metadata sem PII (allowlist)', () => {
   it('descarta e-mail/ip/token/chave/appInstanceId', () => {
     expect(
       sanitizeSecurityMetadata({
@@ -73,65 +77,70 @@ describe('security-events — metadata sem PII (allowlist)', () => {
   });
 
   it('KEY_REVEALED preserva keyMasked e descarta chave plaintext (PII/segredo)', async () => {
-    const { pool, queries } = mockPool();
-    await emitSecurityEvent(pool, {
+    const { sink, writes } = fakeSink();
+    await emitSecurityEvent(sink, {
       type: 'KEY_REVEALED',
       actorId: 'u-1',
       entity: 'license',
       entityId: 'lic-1',
       metadata: { keyMasked: 'AURUM-••••-AB12', licenseKey: 'PLAIN' },
     });
-    expect(queries).toHaveLength(1);
-    const params = queries[0].params as unknown[];
-    expect(params[0]).toBe('KEY_REVEALED');
-    expect(JSON.parse(params[4] as string)).toEqual({ keyMasked: 'AURUM-••••-AB12' });
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({
+      type: 'KEY_REVEALED',
+      actorId: 'u-1',
+      entity: 'license',
+      entityId: 'lic-1',
+      metadata: { keyMasked: 'AURUM-••••-AB12' },
+    });
   });
-});
 
-describe('security-events — só INSERT, nunca quebra o chamador', () => {
-  it('emite INSERT schema-qualificado em audit.security_events', async () => {
-    const { pool, queries } = mockPool();
-    await emitSecurityEvent(pool, {
+  it('persiste na trilha via Prisma (só INSERT)', async () => {
+    const sink: SecurityEventSink = {
+      write: async (i) => {
+        await db.prisma.auditSecurityEvent.create({
+          data: {
+            type: i.type,
+            actorId: i.actorId ?? null,
+            entity: i.entity ?? null,
+            entityId: i.entityId ?? null,
+            metadata: i.metadata as Prisma.InputJsonValue,
+          },
+        });
+      },
+    };
+    await emitSecurityEvent(sink, {
+      type: 'LOGIN_FAILED',
+      actorId: 'u-1',
+      entity: 'user_identity',
+      entityId: 'u-1',
+      metadata: { reason: 'INVALID_CREDENTIALS', email: 'x@y' },
+    });
+    const row = await db.prisma.auditSecurityEvent.findFirstOrThrow();
+    expect(row).toMatchObject({
       type: 'LOGIN_FAILED',
       actorId: 'u-1',
       entity: 'user_identity',
       entityId: 'u-1',
       metadata: { reason: 'INVALID_CREDENTIALS' },
     });
-    expect(queries).toHaveLength(1);
-    expect(queries[0].sql).toContain('INSERT INTO audit.security_events');
-    expect(queries[0].sql).not.toMatch(/\bUPDATE\b|\bDELETE\b/i);
-    expect(queries[0].params).toEqual([
-      'LOGIN_FAILED',
-      'u-1',
-      'user_identity',
-      'u-1',
-      JSON.stringify({ reason: 'INVALID_CREDENTIALS' }),
-    ]);
   });
 
-  it('pool ausente + sem DATABASE_URL_AUDIT → no-op (resolve, sem throw)', async () => {
-    const prev = process.env.DATABASE_URL_AUDIT;
-    delete process.env.DATABASE_URL_AUDIT;
-    __setSecurityEventPoolForTests(undefined);
-    try {
-      await expect(
-        emitSecurityEvent(undefined, { type: 'MFA_FAILED', metadata: { reason: 'x' } }),
-      ).resolves.toBeUndefined();
-    } finally {
-      if (prev !== undefined) process.env.DATABASE_URL_AUDIT = prev;
-      __setSecurityEventPoolForTests(undefined);
-    }
+  it('sink ausente → no-op (resolve, sem throw)', async () => {
+    __setSecurityEventSinkForTests(undefined);
+    await expect(
+      emitSecurityEvent(undefined, { type: 'MFA_FAILED', metadata: { reason: 'x' } }),
+    ).resolves.toBeUndefined();
   });
 
   it('falha do INSERT → resolve (trilha nunca quebra login/refresh/reveal)', async () => {
-    const pool = {
-      query: async () => {
+    const sink: SecurityEventSink = {
+      write: async () => {
         throw new Error('connection refused');
       },
     };
     await expect(
-      emitSecurityEvent(pool, { type: 'TOKEN_ROTATED', metadata: { reason: 'ROTATED' } }),
+      emitSecurityEvent(sink, { type: 'TOKEN_ROTATED', metadata: { reason: 'ROTATED' } }),
     ).resolves.toBeUndefined();
   });
 });

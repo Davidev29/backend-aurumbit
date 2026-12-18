@@ -1,18 +1,17 @@
-import { Inject, Injectable } from '@nestjs/common';
-import { Pool } from 'pg';
-import { ACCESS_POOL } from './access-pool.provider';
+import { Injectable } from '@nestjs/common';
+import { PrismaService } from '../../common/prisma/prisma.service';
 import { CheckDecision, EntitlementCandidate, evaluateCheck } from './access-policy';
 import { CheckAccessCacheService } from './check-access-cache.service';
 import { CheckAccessQueryDto } from './dto';
 
 export type CheckResult = CheckDecision & { cached: boolean };
 
-// Leitura quente (alvo p99 <50ms, REQUIREMENTS.md §2): 1 SELECT por
+// Leitura quente (alvo p99 <50ms, REQUIREMENTS.md §2): 1 findMany por
 // (owner, product, feature) + cache 60s. Batch limitado a 50 itens.
 @Injectable()
 export class AccessCheckService {
   constructor(
-    @Inject(ACCESS_POOL) private readonly pool: Pool,
+    private readonly prisma: PrismaService,
     private readonly cache: CheckAccessCacheService,
   ) {}
 
@@ -23,14 +22,32 @@ export class AccessCheckService {
     if (hit) {
       return { ...(JSON.parse(hit) as CheckDecision), cached: true };
     }
-    const { rows } = await this.pool.query(
-      `SELECT id, "ownerType", "ownerId", "productId", "featureCode", COALESCE(channel, 'BOTH') AS channel, origin,
-              "originId", priority, status, "quotaValue", "startsAt", "expiresAt", "graceUntil"
-       FROM entitlements
-       WHERE "ownerType" = $1 AND "ownerId" = $2 AND "productId" = $3 AND "featureCode" = $4`,
-      [q.ownerType, q.ownerId, q.productId, q.featureCode],
-    );
-    const decision = evaluateCheck(rows as EntitlementCandidate[], now, channel);
+    const rows = await this.prisma.accessEntitlement.findMany({
+      where: {
+        ownerType: q.ownerType,
+        ownerId: q.ownerId,
+        productId: q.productId,
+        featureCode: q.featureCode,
+      },
+      select: {
+        id: true,
+        ownerType: true,
+        ownerId: true,
+        productId: true,
+        featureCode: true,
+        channel: true,
+        origin: true,
+        originId: true,
+        priority: true,
+        status: true,
+        quotaValue: true,
+        startsAt: true,
+        expiresAt: true,
+        graceUntil: true,
+      },
+    });
+    const candidates: EntitlementCandidate[] = rows.map((r) => ({ ...r, channel: r.channel ?? 'BOTH' }));
+    const decision = evaluateCheck(candidates, now, channel);
     await this.cache.set(key, JSON.stringify(decision));
     return { ...decision, cached: false };
   }

@@ -1,173 +1,14 @@
-// Testes do sync billing→finance (Fase 5, PROJECT.md §5).
-// Sem banco externo: fake em memória implementando a superfície SQL usada pelo
-// `FinanceSyncService` (mesmo padrão de `billing/webhook.spec.ts`).
-
+import { createTestDb, type TestDb } from '../../common/testing/sqlite-test-db';
 import { FinanceSyncService, projectionMarkerIdOf, type FinanceEnvelope } from './sync.service';
 import { financeSyncJobOptions } from './sync.queue';
 import { classifyRefund, normalizeFinanceTopic, shouldApplyFinanceEvent } from './sync.transitions';
 
-type Row = Record<string, unknown>;
-
-function makeFakeDb() {
-  const processed = new Map<string, Row>();
-  const receivables = new Map<string, Row>();
-  const payables = new Map<string, Row>();
-  const txns: Row[] = [];
-  const snapshots = new Map<string, Row>();
-  const outbox: Array<{ eventId: string; type: string; payload: Row }> = [];
-  const calls: Array<{ sql: string; params?: unknown[] }> = [];
-
-  const key = (provider: unknown, externalId: unknown) => `${provider}|${externalId}`;
-
-  async function query(sql: string, params?: unknown[]) {
-    calls.push({ sql, params });
-    if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
-      return { rowCount: 1, rows: [] as Row[] };
-    }
-    if (sql.includes('INSERT INTO finance_processed_events')) {
-      const eventId = String(params?.[1]);
-      if (processed.has(eventId)) return { rowCount: 0, rows: [] as Row[] };
-      const row = { id: params?.[0], eventId };
-      processed.set(eventId, row);
-      return { rowCount: 1, rows: [row] };
-    }
-    if (sql.includes('FROM receivables WHERE provider')) {
-      const row = receivables.get(key(params?.[0], params?.[1]));
-      return { rowCount: row ? 1 : 0, rows: row ? [row] : [] };
-    }
-    if (sql.startsWith('INSERT INTO receivables')) {
-      // Layout A (status literal no SQL): [id, customerId, invoiceId, provider,
-      // externalId, amountCents, version, occurredAt, dueDate, paidAt].
-      // Layout B (status em $7): [..., status, version, occurredAt, dueDate].
-      const literal = sql.includes("'RECEBIDO'")
-        ? 'RECEBIDO'
-        : sql.includes("'INADIMPLENTE'")
-          ? 'INADIMPLENTE'
-          : null;
-      const p = params as unknown[];
-      const row: Row = literal
-        ? {
-            id: p[0], customerId: p[1], invoiceId: p[2], provider: p[3], externalId: p[4],
-            amountCents: p[5], status: literal, version: p[6], occurredAt: p[7],
-            dueDate: p[8], paidAt: p[9],
-          }
-        : {
-            id: p[0], customerId: p[1], invoiceId: p[2], provider: p[3], externalId: p[4],
-            amountCents: p[5], status: p[6], version: p[7], occurredAt: p[8],
-            dueDate: p[9], paidAt: null,
-          };
-      receivables.set(key(row.provider, row.externalId), row);
-      return { rowCount: 1, rows: [row] };
-    }
-    if (sql.startsWith('UPDATE receivables')) {
-      const p = params as unknown[];
-      const row = [...receivables.values()].find((r) => r.id === p[0]);
-      if (!row) return { rowCount: 0, rows: [] as Row[] };
-      if (sql.includes("status = 'RECEBIDO'")) {
-        row.status = 'RECEBIDO';
-        row.amountCents = p[1];
-        row.version = p[2];
-        if (p[3] != null) row.occurredAt = p[3];
-        if (p[4] != null) row.paidAt = p[4];
-      } else if (sql.includes("status = 'INADIMPLENTE'")) {
-        row.status = 'INADIMPLENTE';
-        row.version = p[1];
-        if (p[2] != null) row.occurredAt = p[2];
-        if (p[3] != null) row.dueDate = p[3];
-      } else {
-        row.status = p[1];
-        row.version = p[2];
-        if (p[3] != null) row.occurredAt = p[3];
-        if (p[4] != null) row.dueDate = p[4];
-      }
-      return { rowCount: 1, rows: [row] };
-    }
-    if (sql.includes('FROM payables WHERE provider')) {
-      const row = payables.get(key(params?.[0], params?.[1]));
-      return { rowCount: row ? 1 : 0, rows: row ? [row] : [] };
-    }
-    if (sql.startsWith('INSERT INTO payables')) {
-      const p = params as unknown[];
-      const row: Row = {
-        id: p[0], refundId: p[1], paymentExternalId: p[2], provider: p[3],
-        externalId: p[4], amountCents: p[5], status: 'PAGO', version: p[6],
-        occurredAt: p[7], paidAt: p[8],
-      };
-      payables.set(key(row.provider, row.externalId), row);
-      return { rowCount: 1, rows: [row] };
-    }
-    if (sql.startsWith('UPDATE payables')) {
-      const p = params as unknown[];
-      const row = [...payables.values()].find((r) => r.id === p[0]);
-      if (!row) return { rowCount: 0, rows: [] as Row[] };
-      row.status = 'PAGO';
-      row.amountCents = p[1];
-      row.version = p[2];
-      if (p[3] != null) {
-        row.occurredAt = p[3];
-        row.paidAt = p[3];
-      }
-      return { rowCount: 1, rows: [row] };
-    }
-    if (sql.startsWith('INSERT INTO finance_transactions')) {
-      const p = params as unknown[];
-      const dup =
-        txns.some((t) => t.eventId === p[4]) ||
-        txns.some((t) => t.provider === p[2] && t.externalId === p[3]);
-      if (dup) return { rowCount: 0, rows: [] as Row[] }; // ON CONFLICT DO NOTHING
-      const row: Row = {
-        id: p[0],
-        kind: sql.includes("'INCOME'") ? 'INCOME' : 'EXPENSE',
-        amountCents: p[1], provider: p[2], externalId: p[3], eventId: p[4],
-        receivableId: p[5], occurredAt: p[6],
-      };
-      txns.push(row);
-      return { rowCount: 1, rows: [row] };
-    }
-    if (sql.includes('FROM finance_transactions WHERE')) {
-      const found = txns.filter(
-        (t) => t.eventId === params?.[0] || (t.provider === params?.[1] && t.externalId === params?.[2]),
-      );
-      return { rowCount: found.length, rows: found };
-    }
-    if (sql.includes('FROM projection_snapshots WHERE scope')) {
-      const row = snapshots.get(String(params?.[0]));
-      return { rowCount: row ? 1 : 0, rows: row ? [row] : [] };
-    }
-    if (sql.startsWith('INSERT INTO projection_snapshots')) {
-      const scope = String(params?.[1]);
-      const row = snapshots.get(scope) ?? { id: params?.[0], scope };
-      row.valid = false;
-      row.invalidatedAt = new Date().toISOString();
-      snapshots.set(scope, row);
-      return { rowCount: 1, rows: [row] };
-    }
-    if (sql.startsWith('UPDATE projection_snapshots')) {
-      const row = [...snapshots.values()].find((r) => r.id === params?.[0]);
-      if (!row) return { rowCount: 0, rows: [] as Row[] };
-      row.valid = false;
-      row.invalidatedAt = new Date().toISOString();
-      return { rowCount: 1, rows: [row] };
-    }
-    if (sql.includes('INSERT INTO outbox_events')) {
-      const eventId = String(params?.[1]);
-      if (outbox.some((o) => o.eventId === eventId)) {
-        return { rowCount: 0, rows: [] as Row[] };
-      }
-      outbox.push({
-        eventId,
-        type: String(params?.[4]),
-        payload: JSON.parse(String(params?.[5])) as Row,
-      });
-      return { rowCount: 1, rows: [{ id: params?.[0], eventId }] };
-    }
-    throw new Error(`SQL não mapeado no fake: ${sql.slice(0, 80)}`);
-  }
-
-  const client = { query, release: jest.fn() };
-  const pool = { query, connect: jest.fn(async () => client) };
-  return { pool, client, processed, receivables, payables, txns, snapshots, outbox, calls };
-}
+// Integração real com SQLite/Prisma (sem fake de SQL): o sync roda contra o
+// schema único e as asserções são de estado no banco (recebíveis,
+// lançamentos, snapshots e outbox), preservando as regras da Fase 5:
+// idempotência por eventId, dupla guarda do lançamento, fora de ordem e
+// invalidação de projeção.
+jest.setTimeout(30_000);
 
 const PAYLOAD_CONFIRMED = {
   provider: 'ASAAS',
@@ -183,197 +24,238 @@ function envelope(over: Partial<FinanceEnvelope> & { type?: string; topic?: stri
   return { eventId: 'evt-1', type: 'PaymentConfirmed', payload: {}, ...over };
 }
 
-describe('FinanceSyncService — PaymentConfirmed', () => {
-  it('aplica RECEBIDO + INCOME + outbox na mesma transação', async () => {
-    const fake = makeFakeDb();
-    const svc = new FinanceSyncService(fake.pool as never);
-    const out = await svc.handleEnvelope(
-      envelope({ eventId: 'evt-conf-1', payload: { ...PAYLOAD_CONFIRMED } }),
-    );
-    expect(out.status).toBe('applied');
-    const rec = fake.receivables.get('ASAAS|pay-ext-1');
-    expect(rec?.status).toBe('RECEBIDO');
-    expect(fake.txns).toHaveLength(1);
-    expect(fake.txns[0].kind).toBe('INCOME');
-    expect(fake.txns[0].amountCents).toBe(1000);
-    expect(fake.outbox.map((o) => o.type)).toEqual(['FinanceTransactionPosted']);
+describe('FinanceSyncService (SQLite real)', () => {
+  let db: TestDb;
+  let svc: FinanceSyncService;
+
+  beforeAll(async () => {
+    db = await createTestDb();
+    svc = new FinanceSyncService(db.prisma);
   });
 
-  it('replay do mesmo eventId não duplica Transaction nem saldo', async () => {
-    const fake = makeFakeDb();
-    const svc = new FinanceSyncService(fake.pool as never);
-    const first = envelope({ eventId: 'evt-conf-2', payload: { ...PAYLOAD_CONFIRMED, externalId: 'pay-ext-2' } });
-    expect((await svc.handleEnvelope(first)).status).toBe('applied');
-    const replay = await svc.handleEnvelope(first);
-    expect(replay).toEqual({ status: 'duplicate', eventId: 'evt-conf-2' });
-    expect(fake.txns).toHaveLength(1);
-    expect(fake.outbox).toHaveLength(1);
-    const saldo = fake.txns.reduce((s, t) => s + Number(t.amountCents), 0);
-    expect(saldo).toBe(1000);
+  afterAll(async () => {
+    await db.cleanup();
   });
 
-  it('segunda via do mesmo pagamento (eventId novo, ex. recon) não duplica lançamento', async () => {
-    const fake = makeFakeDb();
-    const svc = new FinanceSyncService(fake.pool as never);
-    await svc.handleEnvelope(envelope({ eventId: 'evt-conf-3', payload: { ...PAYLOAD_CONFIRMED, externalId: 'pay-ext-3' } }));
-    const second = await svc.handleEnvelope(
-      envelope({ eventId: 'recon:pay-ext-3:2026-10-10', payload: { ...PAYLOAD_CONFIRMED, externalId: 'pay-ext-3' } }),
-    );
-    expect(second.status).toBe('noop'); // receivable atualizado, txn em conflito → sem outbox nova
-    expect(fake.txns).toHaveLength(1);
-    expect(fake.outbox).toHaveLength(1);
-  });
-});
-
-describe('FinanceSyncService — fora de ordem nunca regride', () => {
-  it('PaymentFailed antigo após RECEBIDO mantém RECEBIDO sem ReceivableOverdue', async () => {
-    const fake = makeFakeDb();
-    const svc = new FinanceSyncService(fake.pool as never);
-    await svc.handleEnvelope(envelope({ eventId: 'evt-c4', payload: { ...PAYLOAD_CONFIRMED, externalId: 'pay-ext-4' } }));
-    const failed = await svc.handleEnvelope(
-      envelope({
-        eventId: 'evt-f4',
-        type: 'PaymentFailed',
-        occurredAt: '2026-10-09T00:00:00.000Z', // mais antigo que o paidAt
-        payload: { provider: 'ASAAS', externalId: 'pay-ext-4', amountCents: 1000, dueDate: '2026-10-01T00:00:00.000Z' },
-      }),
-    );
-    expect(failed.status).toBe('noop');
-    expect(fake.receivables.get('ASAAS|pay-ext-4')?.status).toBe('RECEBIDO');
-    expect(fake.outbox.map((o) => o.type)).toEqual(['FinanceTransactionPosted']);
+  beforeEach(async () => {
+    await db.prisma.financeFinancialTransaction.deleteMany();
+    await db.prisma.financeFinanceOutbox.deleteMany();
+    await db.prisma.financeFinanceOutboxEvent.deleteMany();
+    await db.prisma.financeFinanceAutomationJob.deleteMany();
+    await db.prisma.financeFinanceNotification.deleteMany();
+    await db.prisma.financeProjectionSnapshot.deleteMany();
+    await db.prisma.financeFinanceProcessedEvent.deleteMany();
+    await db.prisma.financeReceivable.deleteMany();
+    await db.prisma.financePayable.deleteMany();
+    await db.prisma.financeFinancialAccount.deleteMany();
+    await db.prisma.financeFinancialCategory.deleteMany();
   });
 
-  it('InvoiceOverdue após RECEBIDO não regride', async () => {
-    const fake = makeFakeDb();
-    const svc = new FinanceSyncService(fake.pool as never);
-    await svc.handleEnvelope(envelope({ eventId: 'evt-c5', payload: { ...PAYLOAD_CONFIRMED, externalId: 'pay-ext-5' } }));
-    const overdue = await svc.handleEnvelope(
-      envelope({
-        eventId: 'evt-o5',
-        type: 'InvoiceOverdue',
-        payload: { invoiceId: 'inv-1', asaasInvoiceId: 'pay-ext-5', amountCents: 1000, dueDate: '2026-10-01T00:00:00.000Z' },
-      }),
-    );
-    expect(overdue.status).toBe('noop');
-    expect(fake.receivables.get('ASAAS|pay-ext-5')?.status).toBe('RECEBIDO');
-  });
+  const txns = () => db.prisma.financeFinancialTransaction.findMany();
+  const outbox = () => db.prisma.financeFinanceOutboxEvent.findMany();
 
-  it('PaymentFailed vencido cria INADIMPLENTE + ReceivableOverdue', async () => {
-    const fake = makeFakeDb();
-    const svc = new FinanceSyncService(fake.pool as never);
-    const out = await svc.handleEnvelope(
-      envelope({
-        eventId: 'evt-f6',
-        type: 'PaymentFailed',
-        payload: { provider: 'ASAAS', externalId: 'pay-ext-6', amountCents: 500, dueDate: '2026-10-01T00:00:00.000Z' },
-      }),
-    );
-    expect(out.status).toBe('applied');
-    expect(fake.receivables.get('ASAAS|pay-ext-6')?.status).toBe('INADIMPLENTE');
-    expect(fake.outbox.map((o) => o.type)).toEqual(['ReceivableOverdue']);
-  });
-});
+  describe('PaymentConfirmed', () => {
+    it('aplica RECEBIDO + INCOME + outbox na mesma transação', async () => {
+      const out = await svc.handleEnvelope(
+        envelope({ eventId: 'evt-conf-1', payload: { ...PAYLOAD_CONFIRMED } }),
+      );
 
-describe('FinanceSyncService — RefundCompleted parcial vs total', () => {
-  it('parcial (400/1000): Payable PAGO + EXPENSE 400 + PARTIALLY_REFUNDED', async () => {
-    const fake = makeFakeDb();
-    const svc = new FinanceSyncService(fake.pool as never);
-    const out = await svc.handleEnvelope(
-      envelope({
-        eventId: 'evt-r1',
-        type: 'RefundCompleted',
-        payload: {
-          refundId: 'ref-1', paymentExternalId: 'pay-ext-1', externalId: 'ref-ext-1',
-          amountCents: 400, paymentAmountCents: 1000, refundedTotalCents: 400,
-        },
-      }),
-    );
-    expect(out.status).toBe('applied');
-    expect(fake.payables.get('ASAAS|ref-ext-1')?.status).toBe('PAGO');
-    expect(fake.txns).toHaveLength(1);
-    expect(fake.txns[0]).toMatchObject({ kind: 'EXPENSE', amountCents: 400 });
-    const posted = fake.outbox.find((o) => o.type === 'FinanceTransactionPosted');
-    expect(posted?.payload.refundClassification).toBe('PARTIALLY_REFUNDED');
-    expect(posted?.payload.billingTodo).toBe('Payment→PARTIALLY_REFUNDED');
-  });
-
-  it('total (1000/1000): REFUNDED', async () => {
-    const fake = makeFakeDb();
-    const svc = new FinanceSyncService(fake.pool as never);
-    await svc.handleEnvelope(
-      envelope({
-        eventId: 'evt-r2',
-        type: 'billing.refund.completed.v1', // alias de tópico também roteia
-        payload: {
-          refundId: 'ref-2', externalId: 'ref-ext-2',
-          amountCents: 1000, paymentAmountCents: 1000, refundedTotalCents: 1000,
-        },
-      }),
-    );
-    const posted = fake.outbox.find((o) => o.type === 'FinanceTransactionPosted');
-    expect(posted?.payload.refundClassification).toBe('REFUNDED');
-  });
-
-  it('replay do mesmo RefundCompleted não duplica EXPENSE', async () => {
-    const fake = makeFakeDb();
-    const svc = new FinanceSyncService(fake.pool as never);
-    const env = envelope({
-      eventId: 'evt-r3',
-      type: 'RefundCompleted',
-      payload: { refundId: 'ref-3', externalId: 'ref-ext-3', amountCents: 200, paymentAmountCents: 1000 },
+      expect(out.status).toBe('applied');
+      const rec = await db.prisma.financeReceivable.findFirst({
+        where: { provider: 'ASAAS', externalId: 'pay-ext-1' },
+      });
+      expect(rec?.status).toBe('RECEBIDO');
+      const rows = await txns();
+      expect(rows).toHaveLength(1);
+      expect(rows[0].kind).toBe('INCOME');
+      expect(rows[0].amountCents).toBe(1000);
+      expect((await outbox()).map((o) => o.type)).toEqual(['FinanceTransactionPosted']);
     });
-    expect((await svc.handleEnvelope(env)).status).toBe('applied');
-    expect(await svc.handleEnvelope(env)).toEqual({ status: 'duplicate', eventId: 'evt-r3' });
-    expect(fake.txns).toHaveLength(1);
-    expect(fake.outbox).toHaveLength(1);
-  });
-});
 
-describe('FinanceSyncService — projeção e tipos desconhecidos', () => {
-  it('SubscriptionCancelled invalida snapshot + ProjectionRecomputed; repetição vira noop', async () => {
-    const fake = makeFakeDb();
-    const svc = new FinanceSyncService(fake.pool as never);
-    const out = await svc.handleEnvelope(
-      envelope({ eventId: 'evt-s1', type: 'SubscriptionCancelled', payload: { subscriptionId: 'sub-1' } }),
-    );
-    expect(out.status).toBe('applied');
-    expect(fake.snapshots.get('global')?.valid).toBe(false);
-    expect(fake.outbox.map((o) => o.type)).toEqual(['ProjectionRecomputed']);
-    const again = await svc.handleEnvelope(
-      envelope({ eventId: 'evt-s2', type: 'SubscriptionCancelled', payload: { subscriptionId: 'sub-1' } }),
-    );
-    expect(again.status).toBe('noop');
-    expect(fake.outbox).toHaveLength(1);
-  });
+    it('replay do mesmo eventId não duplica Transaction nem saldo', async () => {
+      const first = envelope({ eventId: 'evt-conf-2', payload: { ...PAYLOAD_CONFIRMED, externalId: 'pay-ext-2' } });
+      expect((await svc.handleEnvelope(first)).status).toBe('applied');
+      expect(await svc.handleEnvelope(first)).toEqual({ status: 'duplicate', eventId: 'evt-conf-2' });
 
-  // O UNIQUE global de `scope` saiu em 20261017000000 (o core precisa de 1
-  // snapshot por PERÍODO), então o marcador arbitra pela PK `id`.
-  it('marcador usa id determinístico por namespace e ON CONFLICT (id) — não (scope)', async () => {
-    const fake = makeFakeDb();
-    const svc = new FinanceSyncService(fake.pool as never);
-    await svc.handleEnvelope(envelope({ eventId: 'evt-m1', type: 'SubscriptionActivated', payload: {} }));
-    await svc.handleEnvelope(
-      envelope({ eventId: 'evt-m2', type: 'SubscriptionActivated', payload: { orgId: 'org-1' } }),
-    );
+      expect(await txns()).toHaveLength(1);
+      expect(await outbox()).toHaveLength(1);
+      const saldo = (await txns()).reduce((s, t) => s + t.amountCents, 0);
+      expect(saldo).toBe(1000);
+    });
 
-    const inserts = fake.calls.filter((c) => c.sql.startsWith('INSERT INTO projection_snapshots'));
-    expect(inserts).toHaveLength(2);
-    for (const call of inserts) {
-      expect(call.sql).toContain('ON CONFLICT (id) DO UPDATE');
-      expect(call.sql).not.toContain('ON CONFLICT (scope)');
-      expect(call.params?.[0]).toBe(projectionMarkerIdOf(String(call.params?.[1]))); // id estável
-    }
-    expect(fake.snapshots.size).toBe(2); // 'global' e 'org:org-1' são namespaces distintos
-    expect(fake.snapshots.get('global')?.id).toBe(projectionMarkerIdOf('global'));
-    expect(fake.snapshots.get('org:org-1')?.id).toBe(projectionMarkerIdOf('org:org-1'));
+    it('segunda via do mesmo pagamento (eventId novo, ex. recon) não duplica lançamento', async () => {
+      await svc.handleEnvelope(
+        envelope({ eventId: 'evt-conf-3', payload: { ...PAYLOAD_CONFIRMED, externalId: 'pay-ext-3' } }),
+      );
+      const second = await svc.handleEnvelope(
+        envelope({ eventId: 'recon:pay-ext-3:2026-10-10', payload: { ...PAYLOAD_CONFIRMED, externalId: 'pay-ext-3' } }),
+      );
+
+      expect(second.status).toBe('noop'); // receivable atualizado, txn em conflito → sem outbox nova
+      expect(await txns()).toHaveLength(1);
+      expect(await outbox()).toHaveLength(1);
+    });
   });
 
-  it('tipo desconhecido → noop sem DLQ', async () => {
-    const fake = makeFakeDb();
-    const svc = new FinanceSyncService(fake.pool as never);
-    const out = await svc.handleEnvelope(envelope({ eventId: 'evt-x', type: 'AlgoNovo.v1' }));
-    expect(out).toEqual({ status: 'noop', eventId: 'evt-x', reason: 'tipo-desconhecido' });
-    expect(fake.processed.size).toBe(0);
+  describe('fora de ordem nunca regride', () => {
+    it('PaymentFailed antigo após RECEBIDO mantém RECEBIDO sem ReceivableOverdue', async () => {
+      await svc.handleEnvelope(
+        envelope({ eventId: 'evt-c4', payload: { ...PAYLOAD_CONFIRMED, externalId: 'pay-ext-4' } }),
+      );
+      const failed = await svc.handleEnvelope(
+        envelope({
+          eventId: 'evt-f4',
+          type: 'PaymentFailed',
+          occurredAt: '2026-10-09T00:00:00.000Z', // mais antigo que o paidAt
+          payload: { provider: 'ASAAS', externalId: 'pay-ext-4', amountCents: 1000, dueDate: '2026-10-01T00:00:00.000Z' },
+        }),
+      );
+
+      expect(failed.status).toBe('noop');
+      expect(
+        (await db.prisma.financeReceivable.findFirst({ where: { provider: 'ASAAS', externalId: 'pay-ext-4' } }))?.status,
+      ).toBe('RECEBIDO');
+      expect((await outbox()).map((o) => o.type)).toEqual(['FinanceTransactionPosted']);
+    });
+
+    it('InvoiceOverdue após RECEBIDO não regride', async () => {
+      await svc.handleEnvelope(
+        envelope({ eventId: 'evt-c5', payload: { ...PAYLOAD_CONFIRMED, externalId: 'pay-ext-5' } }),
+      );
+      const overdue = await svc.handleEnvelope(
+        envelope({
+          eventId: 'evt-o5',
+          type: 'InvoiceOverdue',
+          payload: { invoiceId: 'inv-1', asaasInvoiceId: 'pay-ext-5', amountCents: 1000, dueDate: '2026-10-01T00:00:00.000Z' },
+        }),
+      );
+
+      expect(overdue.status).toBe('noop');
+      expect(
+        (await db.prisma.financeReceivable.findFirst({ where: { provider: 'ASAAS', externalId: 'pay-ext-5' } }))?.status,
+      ).toBe('RECEBIDO');
+    });
+
+    it('PaymentFailed vencido cria INADIMPLENTE + ReceivableOverdue', async () => {
+      const out = await svc.handleEnvelope(
+        envelope({
+          eventId: 'evt-f6',
+          type: 'PaymentFailed',
+          payload: { provider: 'ASAAS', externalId: 'pay-ext-6', amountCents: 500, dueDate: '2026-10-01T00:00:00.000Z' },
+        }),
+      );
+
+      expect(out.status).toBe('applied');
+      expect(
+        (await db.prisma.financeReceivable.findFirst({ where: { provider: 'ASAAS', externalId: 'pay-ext-6' } }))?.status,
+      ).toBe('INADIMPLENTE');
+      expect((await outbox()).map((o) => o.type)).toEqual(['ReceivableOverdue']);
+    });
+  });
+
+  describe('RefundCompleted parcial vs total', () => {
+    it('parcial (400/1000): Payable PAGO + EXPENSE 400 + PARTIALLY_REFUNDED', async () => {
+      const out = await svc.handleEnvelope(
+        envelope({
+          eventId: 'evt-r1',
+          type: 'RefundCompleted',
+          payload: {
+            refundId: 'ref-1', paymentExternalId: 'pay-ext-1', externalId: 'ref-ext-1',
+            amountCents: 400, paymentAmountCents: 1000, refundedTotalCents: 400,
+          },
+        }),
+      );
+
+      expect(out.status).toBe('applied');
+      expect(
+        (await db.prisma.financePayable.findFirst({ where: { provider: 'ASAAS', externalId: 'ref-ext-1' } }))?.status,
+      ).toBe('PAGO');
+      const rows = await txns();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ kind: 'EXPENSE', amountCents: 400 });
+      const posted = (await outbox()).find((o) => o.type === 'FinanceTransactionPosted');
+      const payload = posted?.payload as Record<string, unknown>;
+      expect(payload.refundClassification).toBe('PARTIALLY_REFUNDED');
+      expect(payload.billingTodo).toBe('Payment→PARTIALLY_REFUNDED');
+    });
+
+    it('total (1000/1000): REFUNDED (alias de tópico também roteia)', async () => {
+      await svc.handleEnvelope(
+        envelope({
+          eventId: 'evt-r2',
+          type: 'billing.refund.completed.v1',
+          payload: {
+            refundId: 'ref-2', externalId: 'ref-ext-2',
+            amountCents: 1000, paymentAmountCents: 1000, refundedTotalCents: 1000,
+          },
+        }),
+      );
+
+      const posted = (await outbox()).find((o) => o.type === 'FinanceTransactionPosted');
+      expect((posted?.payload as Record<string, unknown>).refundClassification).toBe('REFUNDED');
+    });
+
+    it('replay do mesmo RefundCompleted não duplica EXPENSE', async () => {
+      const env = envelope({
+        eventId: 'evt-r3',
+        type: 'RefundCompleted',
+        payload: { refundId: 'ref-3', externalId: 'ref-ext-3', amountCents: 200, paymentAmountCents: 1000 },
+      });
+
+      expect((await svc.handleEnvelope(env)).status).toBe('applied');
+      expect(await svc.handleEnvelope(env)).toEqual({ status: 'duplicate', eventId: 'evt-r3' });
+      expect(await txns()).toHaveLength(1);
+      expect(await outbox()).toHaveLength(1);
+    });
+  });
+
+  describe('projeção e tipos desconhecidos', () => {
+    it('SubscriptionCancelled invalida snapshot + ProjectionRecomputed; repetição vira noop', async () => {
+      const out = await svc.handleEnvelope(
+        envelope({ eventId: 'evt-s1', type: 'SubscriptionCancelled', payload: { subscriptionId: 'sub-1' } }),
+      );
+
+      expect(out.status).toBe('applied');
+      const marker = await db.prisma.financeProjectionSnapshot.findFirst({ where: { scope: 'global' } });
+      expect(marker?.valid).toBe(false);
+      expect((await outbox()).map((o) => o.type)).toEqual(['ProjectionRecomputed']);
+
+      const again = await svc.handleEnvelope(
+        envelope({ eventId: 'evt-s2', type: 'SubscriptionCancelled', payload: { subscriptionId: 'sub-1' } }),
+      );
+      expect(again.status).toBe('noop');
+      expect(await outbox()).toHaveLength(1);
+    });
+
+    // O UNIQUE global de `scope` saiu (o core precisa de 1 snapshot por
+    // PERÍODO), então o marcador arbitra pela PK `id` determinística.
+    it('marcador usa id determinístico por namespace e não colide entre namespaces', async () => {
+      await svc.handleEnvelope(envelope({ eventId: 'evt-m1', type: 'SubscriptionActivated', payload: {} }));
+      await svc.handleEnvelope(
+        envelope({ eventId: 'evt-m2', type: 'SubscriptionActivated', payload: { orgId: 'org-1' } }),
+      );
+
+      const rows = await db.prisma.financeProjectionSnapshot.findMany();
+      expect(rows).toHaveLength(2); // 'global' e 'org:org-1' são namespaces distintos
+      const byScope = new Map(rows.map((r) => [r.scope, r]));
+      expect(byScope.get('global')?.id).toBe(projectionMarkerIdOf('global'));
+      expect(byScope.get('org:org-1')?.id).toBe(projectionMarkerIdOf('org:org-1'));
+      // Marcador não tem período → NULL não colide com o composto do core.
+      expect(rows.every((r) => r.refDate === null && r.premisesHash === null)).toBe(true);
+
+      // Repetição do mesmo namespace reusa a linha (PK), sem duplicar.
+      await svc.handleEnvelope(
+        envelope({ eventId: 'evt-m3', type: 'SubscriptionActivated', payload: { orgId: 'org-1' } }),
+      );
+      expect(await db.prisma.financeProjectionSnapshot.count()).toBe(2);
+    });
+
+    it('tipo desconhecido → noop sem DLQ', async () => {
+      const out = await svc.handleEnvelope(envelope({ eventId: 'evt-x', type: 'AlgoNovo.v1' }));
+
+      expect(out).toEqual({ status: 'noop', eventId: 'evt-x', reason: 'tipo-desconhecido' });
+      expect(await db.prisma.financeFinanceProcessedEvent.count()).toBe(0);
+    });
   });
 });
 

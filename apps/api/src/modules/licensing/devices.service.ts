@@ -1,15 +1,15 @@
-import { Inject, Injectable } from '@nestjs/common';
-import type { Pool, PoolClient } from 'pg';
+import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import { emitSecurityEvent, getSecurityEventPool } from '../audit/security-events';
+import { PrismaService } from '../../common/prisma/prisma.service';
+import { emitSecurityEvent, getSecurityEventSink } from '../audit/security-events';
 import { detectCloneSuspect } from './clone-policy';
 import { computeDeviceHash, decryptLabel, encryptLabel, hashIp, isValidDeviceHash, maskIp24, normalizeIp } from './device-hash';
-import { LICENSING_POOL } from './licensing-pool.provider';
 
 // Serviço de devices da licença (Fase 3, PROJECT.md §§1/4, REQUIREMENTS.md §2).
-// Enforcement do limite no backend com COUNT dentro de transação (a linha da
-// licença é travada com FOR UPDATE — agregar (COUNT) nunca leva FOR UPDATE:
-// Postgres recusa com 0A000).
+// Enforcement do limite no backend com COUNT dentro da transação Prisma/SQLite
+// (o escritor é serializado pelo banco; a leitura da licença acontece na mesma
+// transação do COUNT/INSERT).
 // Retenção (PROJECT.md §4): vida da licença + 12 meses, depois anonimiza; unlink
 // remove o vínculo (DELETE) mas preserva o hash na trilha (outbox DeviceUnlinked).
 
@@ -100,42 +100,46 @@ export class DeviceConflictError extends Error {
   }
 }
 
-type Q = { query: (text: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>>; rowCount?: number | null }> };
+function isNotFound(e: unknown): boolean {
+  return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2025';
+}
 
-function mapLicense(r: Record<string, unknown>): LicenseRow {
+function mapLicense(r: object): LicenseRow {
+  const x = r as Record<string, unknown>;
   return {
-    id: String(r.id),
-    ownerType: typeof r.ownerType === 'string' && r.ownerType ? r.ownerType : 'CUSTOMER',
-    ownerId: String(r.ownerId),
-    productId: String(r.productId),
-    planId: (r.planId as string | null) ?? null,
-    status: String(r.status),
-    startsAt: (r.startsAt as Date | null) ?? null,
-    expiresAt: (r.expiresAt as Date | null) ?? null,
-    graceUntil: (r.graceUntil as Date | null) ?? null,
-    tokenVersion: Number(r.tokenVersion ?? 1),
-    maxDevices: Number(r.maxDevices ?? DEFAULT_MAX_DEVICES),
-    features: r.features ?? null,
+    id: String(x.id),
+    ownerType: typeof x.ownerType === 'string' && x.ownerType ? x.ownerType : 'CUSTOMER',
+    ownerId: String(x.ownerId),
+    productId: String(x.productId),
+    planId: (x.planId as string | null) ?? null,
+    status: String(x.status),
+    startsAt: (x.startsAt as Date | null) ?? null,
+    expiresAt: (x.expiresAt as Date | null) ?? null,
+    graceUntil: (x.graceUntil as Date | null) ?? null,
+    tokenVersion: Number(x.tokenVersion ?? 1),
+    maxDevices: Number(x.maxDevices ?? DEFAULT_MAX_DEVICES),
+    features: x.features ?? null,
   };
 }
 
-function mapDevice(r: Record<string, unknown>): DeviceRow {
+function mapDevice(r: object): DeviceRow {
+  const x = r as Record<string, unknown>;
   return {
-    id: String(r.id),
-    licenseId: String(r.licenseId),
-    device_hash: String(r.device_hash),
-    device_label_enc: (r.device_label_enc as string | null) ?? null,
-    firstSeenAt: new Date(r.firstSeenAt as string),
-    lastSeenAt: new Date(r.lastSeenAt as string),
-    ip_hint: (r.ip_hint as string | null) ?? null,
-    ip_hash: (r.ip_hash as string | null) ?? null,
-    status: String(r.status ?? 'active'),
-    cloned_suspect: Boolean(r.cloned_suspect ?? false),
-    cloned_evidence: (r.cloned_evidence as Record<string, unknown> | null) ?? null,
-    rotated_to: (r.rotated_to as string | null) ?? null,
-    rotate_expires_at: r.rotate_expires_at ? new Date(r.rotate_expires_at as string) : null,
-    last_ctr: (r.last_ctr as number | null) ?? null,
-    last_country: (r.last_country as string | null) ?? null,
+    id: String(x.id),
+    licenseId: String(x.licenseId),
+    device_hash: String(x.device_hash),
+    device_label_enc: (x.device_label_enc as string | null) ?? null,
+    firstSeenAt: new Date(x.firstSeenAt as string),
+    lastSeenAt: new Date(x.lastSeenAt as string),
+    ip_hint: (x.ip_hint as string | null) ?? null,
+    ip_hash: (x.ip_hash as string | null) ?? null,
+    status: String(x.status ?? 'active'),
+    cloned_suspect: Boolean(x.cloned_suspect ?? false),
+    cloned_evidence: (x.cloned_evidence as Record<string, unknown> | null) ?? null,
+    rotated_to: (x.rotated_to as string | null) ?? null,
+    rotate_expires_at: x.rotate_expires_at ? new Date(x.rotate_expires_at as string) : null,
+    last_ctr: (x.last_ctr as number | null) ?? null,
+    last_country: (x.last_country as string | null) ?? null,
   };
 }
 
@@ -157,24 +161,24 @@ export function toDeviceView(d: DeviceRow): DeviceView {
   };
 }
 
-const DEVICE_COLS =
-  `id, "licenseId", device_hash, device_label_enc, "firstSeenAt", "lastSeenAt", ` +
-  `ip_hint, ip_hash, status, cloned_suspect, cloned_evidence, rotated_to, ` +
-  `rotate_expires_at, last_ctr, last_country`;
-
 function outboxId(): string {
   return randomUUID();
 }
 
 async function insertOutbox(
-  q: Q,
+  tx: Prisma.TransactionClient,
   event: { aggregate: string; aggregateId: string; type: string; payload: Record<string, unknown> },
 ): Promise<void> {
-  await q.query(
-    `INSERT INTO outbox_events (id, "eventId", aggregate, "aggregateId", type, payload, "occurredAt", published)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb, now(), false)`,
-    [randomUUID(), outboxId(), event.aggregate, event.aggregateId, event.type, JSON.stringify(event.payload)],
-  );
+  await tx.licensingOutboxEvent.create({
+    data: {
+      id: randomUUID(),
+      eventId: outboxId(),
+      aggregate: event.aggregate,
+      aggregateId: event.aggregateId,
+      type: event.type,
+      payload: event.payload as Prisma.InputJsonValue,
+    },
+  });
 }
 
 // Segredo canônico: LICENSING_DEVICE_SECRET (mesmo de `device-hash.util.ts`);
@@ -201,26 +205,21 @@ function ipSalt(): string {
 
 @Injectable()
 export class DevicesService {
-  constructor(@Inject(LICENSING_POOL) private readonly pool: Pool) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   async getLicense(licenseId: string): Promise<LicenseRow | null> {
-    const { rows } = await this.pool.query(
-      `SELECT id, "ownerType", "ownerId", "productId", "planId", status, "startsAt", "expiresAt",
-              "graceUntil", "tokenVersion", "maxDevices", features
-       FROM licenses WHERE id = $1`,
-      [licenseId],
-    );
-    return rows.length === 0 ? null : mapLicense(rows[0] as Record<string, unknown>);
+    const row = await this.prisma.licensingLicense.findUnique({ where: { id: licenseId } });
+    return row ? mapLicense(row) : null;
   }
 
   async listDevices(licenseId: string): Promise<DeviceView[]> {
     const lic = await this.getLicense(licenseId);
     if (!lic) throw new LicenseNotFoundError(licenseId);
-    const { rows } = await this.pool.query(
-      `SELECT ${DEVICE_COLS} FROM license_devices WHERE "licenseId" = $1 ORDER BY "firstSeenAt" ASC`,
-      [licenseId],
-    );
-    return rows.map((r) => toDeviceView(mapDevice(r as Record<string, unknown>)));
+    const rows = await this.prisma.licensingLicenseDevice.findMany({
+      where: { licenseId },
+      orderBy: { firstSeenAt: 'asc' },
+    });
+    return rows.map((r) => toDeviceView(mapDevice(r)));
   }
 
   /** Resolve o hash: deriva do app_instance_id (preferido) ou valida o hash enviado. */
@@ -230,23 +229,9 @@ export class DevicesService {
     throw new DeviceConflictError('INVALID_DEVICE', 'informe app_instance_id ou device_hash hex 64');
   }
 
-  private async withTx<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
-    try {
-      await client.query('BEGIN');
-      const out = await fn(client);
-      await client.query('COMMIT');
-      return out;
-    } catch (e) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        /* rollback best-effort */
-      }
-      throw e;
-    } finally {
-      client.release();
-    }
+  private async withTx<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    // $transaction já faz ROLLBACK em erro e serializa o escritor no SQLite.
+    return this.prisma.$transaction(fn);
   }
 
   async linkDevice(
@@ -256,24 +241,18 @@ export class DevicesService {
   ): Promise<{ device: DeviceView; created: boolean }> {
     const hash = this.resolveDeviceHash(licenseId, opts);
     return this.withTx(async (tx) => {
-      const licRes = await tx.query(
-        `SELECT id, "ownerType", "ownerId", "productId", "planId", status, "startsAt", "expiresAt",
-                "graceUntil", "tokenVersion", "maxDevices", features
-         FROM licenses WHERE id = $1 FOR UPDATE`,
-        [licenseId],
-      );
-      if (licRes.rows.length === 0) throw new LicenseNotFoundError(licenseId);
-      const lic = mapLicense(licRes.rows[0] as Record<string, unknown>);
+      const licRow = await tx.licensingLicense.findUnique({ where: { id: licenseId } });
+      if (!licRow) throw new LicenseNotFoundError(licenseId);
+      const lic = mapLicense(licRow);
       if (lic.status !== 'active') {
         throw new DeviceConflictError('LICENSE_INACTIVE', `license com status ${lic.status}`);
       }
 
-      const existing = await tx.query(
-        `SELECT ${DEVICE_COLS} FROM license_devices WHERE "licenseId" = $1 AND device_hash = $2 FOR UPDATE`,
-        [licenseId, hash],
-      );
-      if (existing.rows.length > 0) {
-        const dev = mapDevice(existing.rows[0] as Record<string, unknown>);
+      const existingRow = await tx.licensingLicenseDevice.findUnique({
+        where: { licenseId_device_hash: { licenseId, device_hash: hash } },
+      });
+      if (existingRow) {
+        const dev = mapDevice(existingRow);
         if (dev.status === 'active') return { device: toDeviceView(dev), created: false };
         if (dev.status === 'blocked') {
           throw new DeviceConflictError('DEVICE_BLOCKED', 'device bloqueado — contate o suporte');
@@ -281,10 +260,9 @@ export class DevicesService {
         // rotated/unlinked: segue para re-vincular como novo ciclo abaixo.
       }
 
-      // Enforcement do limite: COUNT simples dentro da tx. A serialização vem
-      // do FOR UPDATE na linha da licença acima (COUNT com FOR UPDATE é
-      // rejeitado pelo Postgres: 0A000 "FOR UPDATE is not allowed with
-      // aggregate functions" — causava 500 em toda primeira ativação).
+      // Enforcement do limite: COUNT simples dentro da mesma transação.
+      // No SQLite há um único escritor por vez e a transação Prisma é
+      // serializada; a leitura da licença acima acontece na mesma tx.
       //
       // Chaves promo/bonificação (ownerType PROMO/GUEST): o limite conta
       // MÁQUINAS distintas (por IP), não instalações. Reativação vinda do
@@ -315,43 +293,39 @@ export class DevicesService {
         // só p/ suporte/detecção, nunca p/ agrupar.
         const sameIp =
           hashes.length > 0
-            ? await tx.query(
-                `SELECT ${DEVICE_COLS} FROM license_devices
-                  WHERE "licenseId" = $1 AND status = 'active'
-                    AND ip_hash = ANY($2)
-                  ORDER BY "firstSeenAt" ASC LIMIT 1 FOR UPDATE`,
-                [licenseId, hashes],
-              )
-            : { rows: [] as unknown[] };
-        if (sameIp.rows.length > 0) {
-          const prev = mapDevice(sameIp.rows[0] as Record<string, unknown>);
+            ? await tx.licensingLicenseDevice.findFirst({
+                where: { licenseId, status: 'active', ip_hash: { in: hashes } },
+                orderBy: { firstSeenAt: 'asc' },
+              })
+            : null;
+        if (sameIp) {
+          const prev = mapDevice(sameIp);
           // Reafirma o vínculo e cura ip_hash/ip_hint p/ o formato normalizado.
-          const upd = await tx.query(
-            `UPDATE license_devices SET "lastSeenAt" = $3,
-                    ip_hash = COALESCE($4, ip_hash), ip_hint = COALESCE($5, ip_hint),
-                    device_label_enc = COALESCE($6, device_label_enc)
-              WHERE "licenseId" = $1 AND device_hash = $2
-              RETURNING ${DEVICE_COLS}`,
-            [licenseId, prev.device_hash, now.toISOString(), hashes[0], hint, encryptLabel(opts.label)],
-          );
-          const dev = mapDevice(upd.rows[0] as Record<string, unknown>);
+          const upd = await tx.licensingLicenseDevice.update({
+            where: { id: prev.id },
+            data: {
+              lastSeenAt: now,
+              ip_hash: hashes[0] ?? prev.ip_hash,
+              ip_hint: hint ?? prev.ip_hint,
+              device_label_enc: encryptLabel(opts.label) ?? prev.device_label_enc,
+            },
+          });
+          const dev = mapDevice(upd);
           return { device: toDeviceView(dev), created: false };
         }
       }
 
-      const counted = await tx.query(
-        `SELECT COUNT(*)::int AS n FROM license_devices WHERE "licenseId" = $1 AND status = 'active'`,
-        [licenseId],
-      );
-      const activeCount = Number((counted.rows[0] as Record<string, unknown>).n ?? 0);
+      const activeCount = await tx.licensingLicenseDevice.count({
+        where: { licenseId, status: 'active' },
+      });
       const max = lic.maxDevices || DEFAULT_MAX_DEVICES;
-      if (activeCount >= max && existing.rows.length === 0) {
-        const list = await tx.query(
-          `SELECT ${DEVICE_COLS} FROM license_devices WHERE "licenseId" = $1 AND status = 'active' ORDER BY "firstSeenAt" ASC`,
-          [licenseId],
-        );
+      if (activeCount >= max && !existingRow) {
+        const list = await tx.licensingLicenseDevice.findMany({
+          where: { licenseId, status: 'active' },
+          orderBy: { firstSeenAt: 'asc' },
+        });
         throw new DeviceLimitError(
-          list.rows.map((r) => toDeviceView(mapDevice(r as Record<string, unknown>))),
+          list.map((r) => toDeviceView(mapDevice(r))),
           max,
         );
       }
@@ -364,40 +338,48 @@ export class DevicesService {
       } catch {
         ipHash = null;
       }
-      const ins = await tx.query(
-        `INSERT INTO license_devices
-           (id, "licenseId", device_hash, device_label_enc, "firstSeenAt", "lastSeenAt",
-            ip_hint, ip_hash, status, cloned_suspect, last_country)
-         VALUES ($1, $2, $3, $4, $5, $5, $6, $7, 'active', false, null)
-         ON CONFLICT ("licenseId", device_hash) DO UPDATE SET
-           status = 'active', "lastSeenAt" = EXCLUDED."lastSeenAt",
-           device_label_enc = COALESCE(EXCLUDED.device_label_enc, license_devices.device_label_enc),
-           ip_hint = COALESCE(EXCLUDED.ip_hint, license_devices.ip_hint)
-         RETURNING ${DEVICE_COLS}`,
-        [randomUUID(), licenseId, hash, encryptLabel(opts.label), now.toISOString(), ipHint, ipHash],
-      );
-      const dev = mapDevice(ins.rows[0] as Record<string, unknown>);
-      await insertOutbox(tx as unknown as Q, {
+      const labelEnc = encryptLabel(opts.label);
+      const dev = await tx.licensingLicenseDevice.upsert({
+        where: { licenseId_device_hash: { licenseId, device_hash: hash } },
+        create: {
+          id: randomUUID(),
+          licenseId,
+          device_hash: hash,
+          device_label_enc: labelEnc,
+          firstSeenAt: now,
+          lastSeenAt: now,
+          ip_hint: ipHint,
+          ip_hash: ipHash,
+          status: 'active',
+          cloned_suspect: false,
+        },
+        update: {
+          status: 'active',
+          lastSeenAt: now,
+          device_label_enc: labelEnc ?? existingRow?.device_label_enc ?? null,
+          ip_hint: ipHint ?? existingRow?.ip_hint ?? null,
+        },
+      });
+      await insertOutbox(tx, {
         aggregate: 'LicenseDevice',
         aggregateId: licenseId,
         type: 'DeviceLinked.v1',
         payload: { licenseId, device_hash: hash, ip_hint: ipHint, at: now.toISOString() },
       });
-      return { device: toDeviceView(dev), created: true };
+      return { device: toDeviceView(mapDevice(dev)), created: true };
     });
   }
 
   /** Unlink: remove o vínculo (DELETE); o hash permanece na trilha via outbox. */
   async unlinkDevice(licenseId: string, deviceHash: string, now = new Date()): Promise<{ removed: boolean }> {
     return this.withTx(async (tx) => {
-      const licRes = await tx.query(`SELECT id FROM licenses WHERE id = $1 FOR UPDATE`, [licenseId]);
-      if (licRes.rows.length === 0) throw new LicenseNotFoundError(licenseId);
-      const del = await tx.query(
-        `DELETE FROM license_devices WHERE "licenseId" = $1 AND device_hash = $2`,
-        [licenseId, deviceHash],
-      );
-      const removed = Number(del.rowCount ?? 0) > 0;
-      await insertOutbox(tx as unknown as Q, {
+      const lic = await tx.licensingLicense.findUnique({ where: { id: licenseId }, select: { id: true } });
+      if (!lic) throw new LicenseNotFoundError(licenseId);
+      const del = await tx.licensingLicenseDevice.deleteMany({
+        where: { licenseId, device_hash: deviceHash },
+      });
+      const removed = del.count > 0;
+      await insertOutbox(tx, {
         aggregate: 'LicenseDevice',
         aggregateId: licenseId,
         type: 'DeviceUnlinked.v1',
@@ -423,42 +405,46 @@ export class DevicesService {
       throw new DeviceConflictError('INVALID_DEVICE', 'new_device_hash deve ser hex de 64 chars');
     }
     return this.withTx(async (tx) => {
-      const licRes = await tx.query(`SELECT id, status FROM licenses WHERE id = $1 FOR UPDATE`, [licenseId]);
-      if (licRes.rows.length === 0) throw new LicenseNotFoundError(licenseId);
-      const oldRes = await tx.query(
-        `SELECT ${DEVICE_COLS} FROM license_devices WHERE "licenseId" = $1 AND device_hash = $2 FOR UPDATE`,
-        [licenseId, opts.oldHash],
-      );
-      if (oldRes.rows.length === 0) {
+      const lic = await tx.licensingLicense.findUnique({ where: { id: licenseId }, select: { id: true } });
+      if (!lic) throw new LicenseNotFoundError(licenseId);
+      const oldRow = await tx.licensingLicenseDevice.findUnique({
+        where: { licenseId_device_hash: { licenseId, device_hash: opts.oldHash } },
+      });
+      if (!oldRow) {
         throw new DeviceConflictError('UNKNOWN_DEVICE', 'hash antigo não vinculado a esta licença');
       }
-      const old = mapDevice(oldRes.rows[0] as Record<string, unknown>);
+      const old = mapDevice(oldRow);
       if (old.status === 'blocked') throw new DeviceConflictError('DEVICE_BLOCKED', 'device bloqueado');
       if (old.status === 'rotated') {
         throw new DeviceConflictError('ALREADY_ROTATED', 'hash antigo já rotacionado');
       }
-      const dup = await tx.query(
-        `SELECT id FROM license_devices WHERE "licenseId" = $1 AND device_hash = $2`,
-        [licenseId, opts.newHash],
-      );
-      if (dup.rows.length > 0) {
+      const dup = await tx.licensingLicenseDevice.findUnique({
+        where: { licenseId_device_hash: { licenseId, device_hash: opts.newHash } },
+        select: { id: true },
+      });
+      if (dup) {
         throw new DeviceConflictError('DEVICE_CONFLICT', 'novo hash já vinculado a esta licença');
       }
       const dualAcceptUntil = new Date(now.getTime() + ROTATE_DUAL_ACCEPT_MS);
       const ipHint = maskIp24(opts.ip ?? null);
-      const ins = await tx.query(
-        `INSERT INTO license_devices
-           (id, "licenseId", device_hash, device_label_enc, "firstSeenAt", "lastSeenAt", ip_hint, status, cloned_suspect)
-         VALUES ($1, $2, $3, $4, $5, $5, $6, 'active', false)
-         RETURNING ${DEVICE_COLS}`,
-        [randomUUID(), licenseId, opts.newHash, encryptLabel(opts.label), now.toISOString(), ipHint],
-      );
-      await tx.query(
-        `UPDATE license_devices SET status = 'rotated', rotated_to = $3, rotate_expires_at = $4
-         WHERE "licenseId" = $1 AND device_hash = $2`,
-        [licenseId, opts.oldHash, opts.newHash, dualAcceptUntil.toISOString()],
-      );
-      await insertOutbox(tx as unknown as Q, {
+      const ins = await tx.licensingLicenseDevice.create({
+        data: {
+          id: randomUUID(),
+          licenseId,
+          device_hash: opts.newHash,
+          device_label_enc: encryptLabel(opts.label),
+          firstSeenAt: now,
+          lastSeenAt: now,
+          ip_hint: ipHint,
+          status: 'active',
+          cloned_suspect: false,
+        },
+      });
+      await tx.licensingLicenseDevice.update({
+        where: { id: oldRow.id },
+        data: { status: 'rotated', rotated_to: opts.newHash, rotate_expires_at: dualAcceptUntil },
+      });
+      await insertOutbox(tx, {
         aggregate: 'LicenseDevice',
         aggregateId: licenseId,
         type: 'DeviceRotated.v1',
@@ -473,7 +459,7 @@ export class DevicesService {
       const oldView: DeviceView = { ...toDeviceView(old), status: 'rotated' };
       return {
         oldDevice: oldView,
-        newDevice: toDeviceView(mapDevice(ins.rows[0] as Record<string, unknown>)),
+        newDevice: toDeviceView(mapDevice(ins)),
         dualAcceptUntil,
       };
     });
@@ -481,25 +467,28 @@ export class DevicesService {
 
   async blockDevice(licenseId: string, deviceHash: string, reason: string, now = new Date()): Promise<DeviceView> {
     const view = await this.withTx(async (tx) => {
-      const licRes = await tx.query(`SELECT id FROM licenses WHERE id = $1 FOR UPDATE`, [licenseId]);
-      if (licRes.rows.length === 0) throw new LicenseNotFoundError(licenseId);
-      const upd = await tx.query(
-        `UPDATE license_devices SET status = 'blocked', "lastSeenAt" = $3
-         WHERE "licenseId" = $1 AND device_hash = $2
-         RETURNING ${DEVICE_COLS}`,
-        [licenseId, deviceHash, now.toISOString()],
-      );
-      if (upd.rows.length === 0) throw new DeviceConflictError('UNKNOWN_DEVICE', 'device não vinculado');
-      await insertOutbox(tx as unknown as Q, {
+      const lic = await tx.licensingLicense.findUnique({ where: { id: licenseId }, select: { id: true } });
+      if (!lic) throw new LicenseNotFoundError(licenseId);
+      let upd;
+      try {
+        upd = await tx.licensingLicenseDevice.update({
+          where: { licenseId_device_hash: { licenseId, device_hash: deviceHash } },
+          data: { status: 'blocked', lastSeenAt: now },
+        });
+      } catch (e) {
+        if (isNotFound(e)) throw new DeviceConflictError('UNKNOWN_DEVICE', 'device não vinculado');
+        throw e;
+      }
+      await insertOutbox(tx, {
         aggregate: 'LicenseDevice',
         aggregateId: licenseId,
         type: 'DeviceBlocked.v1',
         payload: { licenseId, device_hash: deviceHash, reason, at: now.toISOString() },
       });
-      return toDeviceView(mapDevice(upd.rows[0] as Record<string, unknown>));
+      return toDeviceView(mapDevice(upd));
     });
     // E7 (Fase 9): bloqueio efetivado — trilha best-effort (fora da tx; decisão inalterada).
-    void emitSecurityEvent(getSecurityEventPool(), {
+    void emitSecurityEvent(getSecurityEventSink(), {
       type: 'DEVICE_BLOCKED',
       entity: 'license',
       entityId: licenseId,
@@ -538,14 +527,13 @@ export class DevicesService {
     }
 
     return this.withTx(async (tx) => {
-      const devRes = await tx.query(
-        `SELECT ${DEVICE_COLS} FROM license_devices WHERE "licenseId" = $1 AND device_hash = $2 FOR UPDATE`,
-        [licenseId, sighting.deviceHash],
-      );
-      if (devRes.rows.length === 0) {
+      const devRow = await tx.licensingLicenseDevice.findUnique({
+        where: { licenseId_device_hash: { licenseId, device_hash: sighting.deviceHash } },
+      });
+      if (!devRow) {
         return { allow: false, degraded: false, reason: 'UNKNOWN_DEVICE' };
       }
-      const dev = mapDevice(devRes.rows[0] as Record<string, unknown>);
+      const dev = mapDevice(devRow);
       if (dev.status === 'blocked') return { allow: false, degraded: false, reason: 'DEVICE_BLOCKED' };
       if (dev.cloned_suspect) return { allow: false, degraded: false, reason: 'CLONE_SUSPECT' };
       if (dev.status === 'rotated') {
@@ -571,11 +559,14 @@ export class DevicesService {
         ],
       };
       if (verdict.suspect) {
-        await tx.query(
-          `UPDATE license_devices SET cloned_suspect = true, cloned_evidence = $3::jsonb WHERE "licenseId" = $1 AND device_hash = $2`,
-          [licenseId, sighting.deviceHash, JSON.stringify({ reasons: verdict.reasons, ...evidence })],
-        );
-        await insertOutbox(tx as unknown as Q, {
+        await tx.licensingLicenseDevice.update({
+          where: { id: devRow.id },
+          data: {
+            cloned_suspect: true,
+            cloned_evidence: { reasons: verdict.reasons, ...evidence } as Prisma.InputJsonValue,
+          },
+        });
+        await insertOutbox(tx, {
           aggregate: 'LicenseDevice',
           aggregateId: licenseId,
           type: 'DeviceCloneSuspected.v1',
@@ -588,7 +579,7 @@ export class DevicesService {
           },
         });
         // E7 (Fase 9): clone suspeito — trilha best-effort (só sinais; decisão inalterada).
-        void emitSecurityEvent(getSecurityEventPool(), {
+        void emitSecurityEvent(getSecurityEventSink(), {
           type: 'CLONE_SUSPECT',
           entity: 'license',
           entityId: licenseId,
@@ -599,21 +590,16 @@ export class DevicesService {
 
       const nextCtr =
         typeof sighting.ctr === 'number' ? Math.max(sighting.ctr, dev.last_ctr ?? 0) : dev.last_ctr;
-      await tx.query(
-        `UPDATE license_devices SET "lastSeenAt" = $3, ip_hint = COALESCE($4, ip_hint),
-                last_ctr = $5, last_country = COALESCE($6, last_country),
-                cloned_evidence = $7::jsonb
-         WHERE "licenseId" = $1 AND device_hash = $2`,
-        [
-          licenseId,
-          sighting.deviceHash,
-          now.toISOString(),
-          ipHint,
-          nextCtr,
-          sighting.country ?? null,
-          JSON.stringify(evidence),
-        ],
-      );
+      await tx.licensingLicenseDevice.update({
+        where: { id: devRow.id },
+        data: {
+          lastSeenAt: now,
+          ip_hint: ipHint ?? dev.ip_hint,
+          last_ctr: nextCtr,
+          last_country: sighting.country ?? dev.last_country,
+          cloned_evidence: evidence as Prisma.InputJsonValue,
+        },
+      });
       if (dev.status === 'rotated') {
         return { allow: true, degraded, reason: 'DUAL_ACCEPT_ROTATE' };
       }

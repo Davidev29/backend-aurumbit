@@ -1,18 +1,17 @@
 // Sync Licensing → Access (Fase 3). Consumidor idempotente de `licensing.*.v1`.
-// - Dedupe primeiro: INSERT no outbox com eventId=envelope.eventId
-//   `ON CONFLICT DO NOTHING` (PROJECT.md §5). Replay → { duplicate: true },
+// - Dedupe primeiro: cria o evento em `AccessOutboxEvent` com
+//   eventId=envelope.eventId (UNIQUE). Replay → { duplicate: true },
 //   sem reescrever entitlement nem reemitir.
 // - Upsert de Entitlement origin=LICENSE/priority 30 via UNIQUE 6-col; o
-//   `DO UPDATE` nunca regride REVOKED (fora de ordem não reativa terminal).
+//   update nunca regride REVOKED (fora de ordem não reativa terminal).
 // - Invalida cache `access:{owner}:{product}:{feature}` (+ chave canônica).
-// - `executeCascade` aplica o plano puro de planRevocationCascade no lado
-//   access; o lado licensing roda via `withLicensingDb` (opcional) com bump
-//   de token_version protegido por probe (stub Fase 1 não tem a coluna).
-// Não reescreve controllers; não altera schemas Prisma.
+// - `executeCascade` aplica o plano puro de planRevocationCascade nas duas
+//   pontas (access + licensing) no MESMO banco SQLite, com bump de
+//   token_version.
 
-import { Inject, Injectable, Logger } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
-import { ACCESS_POOL } from './access-pool.provider';
+import { Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../../common/prisma/prisma.service';
 import { accessCacheKeys } from './evaluator.transitions';
 import {
   CascadeInput,
@@ -22,13 +21,6 @@ import {
   parseLicenseEnvelope,
   planRevocationCascade,
 } from './sync.transitions';
-
-export interface SqlRunner {
-  query(
-    sql: string,
-    params?: unknown[],
-  ): Promise<{ rowCount: number | null; rows: Array<Record<string, unknown>> }>;
-}
 
 export interface CacheInvalidator {
   invalidate(keys: string[]): Promise<number>;
@@ -45,45 +37,32 @@ export class MemoryCacheInvalidator implements CacheInvalidator {
   }
 }
 
-const OUTBOX_INSERT =
-  `INSERT INTO outbox_events (id, "eventId", aggregate, "aggregateId", type, payload, "occurredAt")` +
-  ` VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7) ON CONFLICT ("eventId") DO NOTHING`;
-
-async function emitAccessOutbox(
-  db: SqlRunner,
-  row: { eventId: string; aggregate: string; aggregateId: string; type: string; payload: unknown; occurredAt: string },
-): Promise<boolean> {
-  const r = await db.query(OUTBOX_INSERT, [
-    randomUUID(),
-    row.eventId,
-    row.aggregate,
-    row.aggregateId,
-    row.type,
-    JSON.stringify(row.payload ?? {}),
-    row.occurredAt,
-  ]);
-  return (r.rowCount ?? 0) > 0;
+function isUniqueViolation(e: unknown): boolean {
+  return e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002';
 }
 
 export type HandleResult =
   | { duplicate: true; eventId: string }
   | { duplicate: false; eventId: string; kind: string; entitlements: string[]; invalidated: string[]; outbox: boolean; noop?: string };
 
+const ENTITLEMENT_KEY = (u: LicenseEntitlementUpsert) => ({
+  ownerType: u.ownerType,
+  ownerId: u.ownerId,
+  productId: u.productId,
+  featureCode: u.featureCode,
+  origin: u.origin,
+  originId: u.originId,
+});
+
 @Injectable()
 export class LicensingSyncService {
   private readonly log = new Logger(LicensingSyncService.name);
   private cache: CacheInvalidator = new MemoryCacheInvalidator();
-  private licensingDb: SqlRunner | null = null;
 
-  constructor(@Inject(ACCESS_POOL) private readonly db: SqlRunner) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   withCache(cache: CacheInvalidator): this {
     this.cache = cache;
-    return this;
-  }
-
-  withLicensingDb(db: SqlRunner): this {
-    this.licensingDb = db;
     return this;
   }
 
@@ -96,15 +75,21 @@ export class LicensingSyncService {
     const { envelope, kind } = parsed;
 
     // 1. Guarda de idempotência: replay do mesmo eventId não duplica nada.
-    const guard = await this.db.query(OUTBOX_INSERT, [
-      envelope.eventId,
-      'license_sync',
-      String(envelope.payload.licenseId ?? envelope.eventId),
-      `licensing.sync.consumed.v1`,
-      JSON.stringify({ topic: envelope.topic, version: envelope.version }),
-      envelope.occurredAt,
-    ]);
-    if ((guard.rowCount ?? 0) === 0) return { duplicate: true, eventId: envelope.eventId };
+    try {
+      await this.prisma.accessOutboxEvent.create({
+        data: {
+          eventId: envelope.eventId,
+          aggregate: 'license_sync',
+          aggregateId: String(envelope.payload.licenseId ?? envelope.eventId),
+          type: 'licensing.sync.consumed.v1',
+          payload: { topic: envelope.topic, version: envelope.version },
+          occurredAt: new Date(envelope.occurredAt),
+        },
+      });
+    } catch (e) {
+      if (isUniqueViolation(e)) return { duplicate: true, eventId: envelope.eventId };
+      throw e;
+    }
 
     // 2. Aplica efeito.
     const upserts = entitlementUpsertsFor(envelope, kind, now);
@@ -123,14 +108,26 @@ export class LicensingSyncService {
     // 3. Espelho no outbox access (replay-safe: eventId derivado determinístico).
     let outbox = false;
     if (upserts || kind === 'clone-suspect') {
-      outbox = await emitAccessOutbox(this.db, {
-        eventId: `${envelope.eventId}:access`,
-        aggregate: 'entitlement',
-        aggregateId: String(envelope.payload.licenseId),
-        type: 'access.entitlement.updated.v1',
-        payload: { topic: envelope.topic, kind, licenseId: envelope.payload.licenseId, upserts },
-        occurredAt: envelope.occurredAt,
-      });
+      try {
+        await this.prisma.accessOutboxEvent.create({
+          data: {
+            eventId: `${envelope.eventId}:access`,
+            aggregate: 'entitlement',
+            aggregateId: String(envelope.payload.licenseId),
+            type: 'access.entitlement.updated.v1',
+            payload: {
+              topic: envelope.topic,
+              kind,
+              licenseId: envelope.payload.licenseId,
+              upserts,
+            } as unknown as Prisma.InputJsonValue,
+            occurredAt: new Date(envelope.occurredAt),
+          },
+        });
+        outbox = true;
+      } catch (e) {
+        if (!isUniqueViolation(e)) throw e;
+      }
     }
 
     // 4. Invalida cache (best-effort; chaves retornadas p/ observabilidade/teste).
@@ -139,41 +136,55 @@ export class LicensingSyncService {
   }
 
   private async upsertLicenseEntitlement(u: LicenseEntitlementUpsert): Promise<string | null> {
-    const { rows } = await this.db.query(
-      `INSERT INTO entitlements
-         (id, "ownerType", "ownerId", "productId", "featureCode", channel, origin, "originId",
-          priority, status, "startsAt", "expiresAt", "graceUntil", "createdAt", "updatedAt")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now(), now())
-       ON CONFLICT ("ownerType", "ownerId", "productId", "featureCode", origin, "originId")
-       DO UPDATE SET
-         status = CASE WHEN entitlements.status = 'REVOKED' THEN 'REVOKED' ELSE EXCLUDED.status END,
-         priority = EXCLUDED.priority,
-         channel = EXCLUDED.channel,
-         "startsAt" = EXCLUDED."startsAt", "expiresAt" = EXCLUDED."expiresAt",
-         "graceUntil" = EXCLUDED."graceUntil", "updatedAt" = now()
-       RETURNING id, status`,
-      [
-        randomUUID(), u.ownerType, u.ownerId, u.productId, u.featureCode,
-        u.channel, u.origin, u.originId, u.priority, u.status, u.startsAt, u.expiresAt, u.graceUntil,
-      ],
-    );
-    return (rows[0]?.id as string) ?? null;
+    // Read-then-write na mesma transação: SQLite serializa escritores e o
+    // status REVOKED nunca é sobrescrito (fora de ordem não reativa terminal).
+    return this.prisma.$transaction(async (tx) => {
+      const key = ENTITLEMENT_KEY(u);
+      const cur = await tx.accessEntitlement.findUnique({
+        where: { ownerType_ownerId_productId_featureCode_origin_originId: key },
+        select: { status: true },
+      });
+      const status = cur?.status === 'REVOKED' ? 'REVOKED' : u.status;
+      const row = await tx.accessEntitlement.upsert({
+        where: { ownerType_ownerId_productId_featureCode_origin_originId: key },
+        create: {
+          ...key,
+          channel: u.channel,
+          priority: u.priority,
+          status: u.status,
+          startsAt: u.startsAt ? new Date(u.startsAt) : null,
+          expiresAt: u.expiresAt ? new Date(u.expiresAt) : null,
+          graceUntil: u.graceUntil ? new Date(u.graceUntil) : null,
+        },
+        update: {
+          status,
+          priority: u.priority,
+          channel: u.channel,
+          startsAt: u.startsAt ? new Date(u.startsAt) : null,
+          expiresAt: u.expiresAt ? new Date(u.expiresAt) : null,
+          graceUntil: u.graceUntil ? new Date(u.graceUntil) : null,
+        },
+        select: { id: true },
+      });
+      return row.id;
+    });
   }
 
   private async applyTerminalLike(u: LicenseEntitlementUpsert): Promise<void> {
     // REVOKED: aplica sobre qualquer estado não-terminal. SUSPENDED: só sobre
     // ACTIVE/GRACE/SUSPENDED (nunca congela um EXPIRED nem toca REVOKED).
-    // Fase 8: origin parametrizada (LICENSE ou SUBSCRIPTION).
-    const allowed = u.status === 'REVOKED' ? `status <> 'REVOKED'` : `status IN ('ACTIVE', 'GRACE', 'SUSPENDED')`;
-    await this.db.query(
-      `UPDATE entitlements SET status = $1,
-         "expiresAt" = COALESCE($2::timestamptz, "expiresAt"),
-         "graceUntil" = COALESCE($3::timestamptz, "graceUntil"),
-         "updatedAt" = now()
-       WHERE "ownerType" = $4 AND "ownerId" = $5 AND "productId" = $6
-         AND "featureCode" = $7 AND origin = $8 AND "originId" = $9 AND ${allowed}`,
-      [u.status, u.expiresAt, u.graceUntil, u.ownerType, u.ownerId, u.productId, u.featureCode, u.origin, u.originId],
-    );
+    const allowed =
+      u.status === 'REVOKED'
+        ? { status: { not: 'REVOKED' } }
+        : { status: { in: ['ACTIVE', 'GRACE', 'SUSPENDED'] } };
+    await this.prisma.accessEntitlement.updateMany({
+      where: { ...ENTITLEMENT_KEY(u), ...allowed },
+      data: {
+        status: u.status,
+        ...(u.expiresAt ? { expiresAt: new Date(u.expiresAt) } : {}),
+        ...(u.graceUntil ? { graceUntil: new Date(u.graceUntil) } : {}),
+      },
+    });
   }
 
   private async invalidateForEnvelope(payload: Record<string, unknown>): Promise<string[]> {
@@ -189,107 +200,127 @@ export class LicensingSyncService {
 
   /**
    * Cascata Contract cancel → Item → Entitlement → License.
-   * Lado access executa nesta transação lógica (statements idempotentes
-   * sequenciais); lado licensing executa se `withLicensingDb` foi dado, senão
-   * as linhas de outbox `licensing` voltam em `pendingLicensingOutbox`.
+   * As duas pontas (access e licensing) vivem no mesmo banco SQLite: tudo roda
+   * numa transação Prisma, com statements idempotentes.
    */
   async executeCascade(input: CascadeInput): Promise<{
     contract: string;
     itemsCancelled: number;
     entitlementsRevoked: number;
-    license: { applied: number; tokenVersions: Record<string, number>; persisted: boolean } | { skipped: string };
+    license: { applied: number; tokenVersions: Record<string, number>; persisted: boolean };
     outboxEmitted: number;
     pendingLicensingOutbox: number;
   }> {
     const plan = planRevocationCascade(input);
-    if (plan.contract.applied) {
-      await this.db.query(`UPDATE contracts SET status = 'CANCELLED', "updatedAt" = now() WHERE id = $1 AND status NOT IN ('CANCELLED', 'EXPIRED')`, [input.contractId]);
-    }
-    let itemsCancelled = 0;
-    for (let i = 0; i < input.items.length; i++) {
-      if (!plan.items[i].applied) continue;
-      const r = await this.db.query(
-        `UPDATE contract_items SET status = 'CANCELLED', "updatedAt" = now() WHERE id = $1 AND status NOT IN ('CANCELLED', 'EXPIRED')`,
-        [input.items[i].itemId],
-      );
-      itemsCancelled += r.rowCount ?? 0;
-    }
-    let entitlementsRevoked = 0;
-    for (let i = 0; i < input.items.length; i++) {
-      if (plan.entitlements[i] && !plan.entitlements[i].applied) continue;
-      const item = input.items[i];
-      const r = await this.db.query(
-        `UPDATE entitlements SET status = 'REVOKED', "updatedAt" = now()
-         WHERE "ownerType" = $1 AND "ownerId" = $2 AND "productId" = $3 AND "featureCode" = $4
-           AND origin = 'LICENSE' AND "originId" = $5 AND status <> 'REVOKED'`,
-        [item.ownerType, item.ownerId, item.productId, item.featureCode ?? '*', item.licenseId ?? item.itemId],
-      );
-      entitlementsRevoked += r.rowCount ?? 0;
-    }
-    if (input.reason && input.reason.length >= 1) {
-      await this.db.query(
-        `INSERT INTO access_adjustments (id, actor, action, "targetType", "targetId", reason, "createdAt") VALUES ($1, $2, 'contract.cancel', 'CONTRACT', $3, $4, now())`,
-        [randomUUID(), input.actor, input.contractId, input.reason],
-      );
-    }
-
-    let outboxEmitted = 0;
-    let pendingLicensingOutbox = 0;
-    for (const row of plan.outbox) {
-      if (row.domain === 'access') {
-        if (await emitAccessOutbox(this.db, row)) outboxEmitted += 1;
-      } else if (this.licensingDb) {
-        const r = await this.licensingDb.query(OUTBOX_INSERT, [
-          row.eventId, row.aggregate, row.aggregateId, row.type, JSON.stringify(row.payload), row.occurredAt,
-        ]);
-        outboxEmitted += r.rowCount ?? 0;
-      } else {
-        pendingLicensingOutbox += 1;
-      }
-    }
-
-    const licenseOps = plan.licenses.filter((o) => o.applied);
-    if (licenseOps.length === 0) {
-      return { contract: plan.contract.to, itemsCancelled, entitlementsRevoked, license: { skipped: 'sem licenças a revogar' }, outboxEmitted, pendingLicensingOutbox };
-    }
-    if (!this.licensingDb) {
-      const tokenVersions: Record<string, number> = {};
-      for (const o of licenseOps) tokenVersions[o.id] = o.tokenVersion ?? 1;
-      return { contract: plan.contract.to, itemsCancelled, entitlementsRevoked, license: { applied: 0, tokenVersions, persisted: false }, outboxEmitted, pendingLicensingOutbox };
-    }
-    let applied = 0;
-    let persisted = true;
     const tokenVersions: Record<string, number> = {};
-    const hasTokenVersion = await this.licensingHasTokenVersion();
-    for (const o of licenseOps) {
-      const r = await this.licensingDb.query(
-        `UPDATE licenses SET status = 'REVOKED', "updatedAt" = now() WHERE id = $1 AND status <> 'REVOKED'`,
-        [o.id],
-      );
-      applied += r.rowCount ?? 0;
-      tokenVersions[o.id] = o.tokenVersion ?? 1;
-      if (hasTokenVersion) {
-        try {
-          await this.licensingDb.query(`UPDATE licenses SET token_version = token_version + 1 WHERE id = $1`, [o.id]);
-        } catch {
-          persisted = false;
-        }
-      } else {
-        persisted = false;
-      }
-    }
-    return { contract: plan.contract.to, itemsCancelled, entitlementsRevoked, license: { applied, tokenVersions, persisted }, outboxEmitted, pendingLicensingOutbox };
-  }
+    for (const o of plan.licenses.filter((l) => l.applied)) tokenVersions[o.id] = o.tokenVersion ?? 1;
 
-  private async licensingHasTokenVersion(): Promise<boolean> {
-    if (!this.licensingDb) return false;
-    try {
-      const r = await this.licensingDb.query(
-        `SELECT 1 FROM information_schema.columns WHERE table_name = 'licenses' AND column_name = 'token_version'`,
-      );
-      return r.rows.length > 0;
-    } catch {
-      return false;
-    }
+    const out = await this.prisma.$transaction(async (tx) => {
+      if (plan.contract.applied) {
+        await tx.accessContract.updateMany({
+          where: { id: input.contractId, status: { notIn: ['CANCELLED', 'EXPIRED'] } },
+          data: { status: 'CANCELLED' },
+        });
+      }
+      let itemsCancelled = 0;
+      for (let i = 0; i < input.items.length; i++) {
+        if (!plan.items[i].applied) continue;
+        const r = await tx.accessContractItem.updateMany({
+          where: { id: input.items[i].itemId, status: { notIn: ['CANCELLED', 'EXPIRED'] } },
+          data: { status: 'CANCELLED' },
+        });
+        itemsCancelled += r.count;
+      }
+      let entitlementsRevoked = 0;
+      for (let i = 0; i < input.items.length; i++) {
+        if (plan.entitlements[i] && !plan.entitlements[i].applied) continue;
+        const item = input.items[i];
+        const r = await tx.accessEntitlement.updateMany({
+          where: {
+            ownerType: item.ownerType,
+            ownerId: item.ownerId,
+            productId: item.productId,
+            featureCode: item.featureCode ?? '*',
+            origin: 'LICENSE',
+            originId: item.licenseId ?? item.itemId,
+            status: { not: 'REVOKED' },
+          },
+          data: { status: 'REVOKED' },
+        });
+        entitlementsRevoked += r.count;
+      }
+      const changed =
+        plan.contract.applied ||
+        plan.items.some((i) => i.applied) ||
+        plan.entitlements.some((e) => e.applied) ||
+        plan.licenses.some((l) => l.applied);
+      if (changed && input.reason && input.reason.length >= 1) {
+        await tx.accessAccessAdjustment.create({
+          data: {
+            actor: input.actor,
+            action: 'contract.cancel',
+            targetType: 'CONTRACT',
+            targetId: input.contractId,
+            reason: input.reason,
+          },
+        });
+      }
+
+      let outboxEmitted = 0;
+      for (const row of plan.outbox) {
+        const exists =
+          row.domain === 'access'
+            ? await tx.accessOutboxEvent.findUnique({ where: { eventId: row.eventId }, select: { id: true } })
+            : await tx.licensingOutboxEvent.findUnique({ where: { eventId: row.eventId }, select: { id: true } });
+        if (exists) continue;
+        if (row.domain === 'access') {
+          await tx.accessOutboxEvent.create({
+            data: {
+              eventId: row.eventId,
+              aggregate: row.aggregate,
+              aggregateId: row.aggregateId,
+              type: row.type,
+              payload: row.payload as Prisma.InputJsonValue,
+              occurredAt: new Date(row.occurredAt),
+            },
+          });
+        } else {
+          await tx.licensingOutboxEvent.create({
+            data: {
+              eventId: row.eventId,
+              aggregate: row.aggregate,
+              aggregateId: row.aggregateId,
+              type: row.type,
+              payload: row.payload as Prisma.InputJsonValue,
+              occurredAt: new Date(row.occurredAt),
+            },
+          });
+        }
+        outboxEmitted += 1;
+      }
+
+      let applied = 0;
+      for (const o of plan.licenses.filter((l) => l.applied)) {
+        const r = await tx.licensingLicense.updateMany({
+          where: { id: o.id, status: { not: 'REVOKED' } },
+          data: { status: 'REVOKED' },
+        });
+        applied += r.count;
+        // Só invalida tokens quando a revogação aconteceu de fato (replay não bumpa).
+        if (r.count > 0) {
+          await tx.licensingLicense.updateMany({ where: { id: o.id }, data: { tokenVersion: { increment: 1 } } });
+        }
+      }
+      return { itemsCancelled, entitlementsRevoked, outboxEmitted, applied };
+    });
+
+    return {
+      contract: plan.contract.to,
+      itemsCancelled: out.itemsCancelled,
+      entitlementsRevoked: out.entitlementsRevoked,
+      license: { applied: out.applied, tokenVersions, persisted: true },
+      outboxEmitted: out.outboxEmitted,
+      pendingLicensingOutbox: 0,
+    };
   }
 }
