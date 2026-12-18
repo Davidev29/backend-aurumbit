@@ -27,7 +27,7 @@ Este documento operacionaliza finalidade, base legal e retenção. Sem código d
 ## 3. Regras de implementação (para Fases 2+)
 
 1. Nunca logar chave, senha, token, CPF cru (ver `libs/security` masking + `libs/observability` redact).
-2. IP raw: variável local do request; proibido em coluna de DB, Outbox, BullMQ payload ou Resend vars.
+2. IP raw: variável local do request; proibido em coluna de DB, Outbox, payload da fila ou Resend vars.
 3. Geo-IP: chamada em memória no avaliador de risco; retorno nunca atribuído a entidade persistente.
 4. `device_hash`: computado no backend com segredo rotativo (KMS/env); app envia só `app_instance_id` aleatório.
 5. E-mails: link opaco TTL curto; sem PII sensível no corpo (PROJECT §6).

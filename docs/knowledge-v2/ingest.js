@@ -185,14 +185,14 @@ for (const file of workerFiles) {
       }
     }
   }
-  // BullMQ queue names literais: new Queue('nome') / Worker('nome')
+  // Nomes de fila literais: new Queue('nome') / Worker('nome')
   const qNameRe = /(?:new\s+(?:Queue|Worker|QueueEvents)\s*\(\s*|queueName\s*=\s*)['"`]([a-z0-9._-]+)['"`]/gi;
   let qm;
   while ((qm = qNameRe.exec(text))) {
     const v = qm[1];
     const id = `q:${v}`;
     if (!nodes.has(id)) {
-      addNode({ id, type: 'queue', label: v, path: rel, auto: true, note: `fila BullMQ em ${rel.split('/').pop()}` });
+      addNode({ id, type: 'queue', label: v, path: rel, auto: true, note: `fila em ${rel.split('/').pop()}` });
       queueHits++;
     }
     addEdge('mod:workers', 'owns', id);

@@ -4,6 +4,8 @@
 - Data: 2026-10-15
 - Vincula: `PROJECT.md` (decisões vinculantes), `REQUIREMENTS.md` §§2/4, `.planning/ROADMAP.md` (Fase 9), `.planning/PHASE-9-PLAN.md`, `docs/SLOs.md`, `docs/LGPD.md`, `docs/SECURITY.md`
 
+> Nota: a decisão de banco foi substituída por [ADR-007](ADR-007-sqlite.md) (banco único SQLite via Prisma). O corpo abaixo permanece como registro da decisão da Fase 9.
+
 ## Contexto
 
 O ADR-001 decidiu **1 Postgres físico, 9 databases lógicos** (um por domínio) com **sem FK cross-DB**, para isolar domínios e permitir extração futura. Até a Fase 8, o custo superou o benefício: 9 connection strings, 9 `migrate deploy`, 9 pools, backup `9+N`, relay outbox × 9 bancos e listas hardcoded (`migrate-all`, `init-dbs`, `backup-check`). A Fase 9 original previa fragmentar ainda mais (`app_<slug>` por produto); a revisão 2026-10-15 inverte a direção: **consolidar num único banco `aurumbit` com 9 schemas** (um por domínio), mantendo as fronteiras lógicas sem o custo operacional de 9 bancos. Não há dados de produção: a mudança é estrutural, sem migração de dados, sem janela, sem rollback de dados. O sync bidirecional (Fase 10) continua por último e depende destes contratos.

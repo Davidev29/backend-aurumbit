@@ -18,27 +18,26 @@ gitleaks detect --redact --exit-code=2 --no-git # mesma versão do CI (8.24.3)
 ```
 
 Nenhum push com portão local vermelho. Exceção só para gates que exigem
-Docker/rede (e2e-compose, clone-ready) — esses são validados no primeiro CI e
-corrigidos em follow-up imediato, nunca "depois". O `test:e2e` (HTTP, sem Docker)
+rede ou serviço externo (clone-ready) — esses são validados no primeiro CI e
+corrigidos em follow-up imediato, nunca "depois". O `test:e2e` (HTTP)
 roda local **e** no CI — não é exceção.
 
 ## 2. Regras que não se violam
 
-1. **Tags externas se verificam, não se adivinham.** Imagem Docker (`edoburu/pgbouncer:v1.24.0-p1`)
-   e Action (`trivy-action@v0.36.0`) — conferir existência no registry antes de
+1. **Tags externas se verificam, não se adivinham.** Action (`trivy-action@v0.36.0`)
+   e demais tags externas do deploy — conferir existência no registry antes de
    commitar. Tag removida quebra o CI sem tocar no nosso código.
-2. **Uma fonte de verdade para cada segredo/senha.** Compose interpola do
-   ambiente exportado (NÃO lê o `.env` da raiz — project dir é `deploy/`).
-   Scripts que geram credenciais (`pgbouncer-userlist.sh`) devem consumir a
-   MESMA fonte; divergência = `SASL authentication failed` em produção.
-3. **Permissão através do uid do container.** Arquivo montado precisa ser legível
-   pelo usuário que roda o processo (PgBouncer = uid `postgres`; `chmod 600`
-   de outro uid = "no such user" para todos). Verificar `USER` no Dockerfile oficial.
-4. **Pooler não é Postgres direto.** PgBouncer `transaction` rejeita startup
-   parameters desconhecidos (`statement_timeout`, ...), prepared statements
-   nomeados e `FOR UPDATE` sensível — enforcement vai em `ALTER ROLE`, e o
-   caminho quente é testado ATRAVÉS do pooler (`pgbouncer-forupdate-check.sh`),
-   nunca só direto.
+2. **Uma fonte de verdade para cada segredo/senha.** Serviços systemd leem de
+   `EnvironmentFile` (`chmod 600`, dono do usuário do serviço); scripts que
+   geram credenciais devem consumir a MESMA fonte; divergência = auth falhando
+   em produção.
+3. **Permissão através do usuário do serviço.** Arquivo lido em runtime precisa
+   ser legível pelo usuário que roda o processo (systemd `User=aurum`; `chmod 600`
+   de outro usuário = ilegível para todos).
+4. **SQLite tem um escritor por vez.** Transações curtas: nunca segurar uma
+   transação enquanto chama serviço externo (HTTP, e-mail). Claim da fila usa
+   `BEGIN IMMEDIATE` e solta antes do handler; concorrência é coberta por spec
+   (`sqlite-queue.spec.ts`).
 5. **Versão do Prisma é única.** Pin em `PRISMA_VERSION` (default `6.8.0`) de
    `migrate-all.sh` / `prisma-validate.sh` / `migrate-diff-check.sh`, sempre via
    `npx prisma@${PRISMA_VERSION}`. O pacote `libs/database` foi removido em D-5
@@ -56,7 +55,7 @@ roda local **e** no CI — não é exceção.
    (`trivy 0.70.0`, `gitleaks 8.24.3`), mesmos flags do workflow. "Passou numa
    versão diferente" não conta.
 9. **Diagnóstico por serviço no CI.** Falha de e2e imprime corpo do `/ready`,
-   `ps` e logs separados (`postgres`, `pgbouncer`, `api`) — nunca um `logs`
+   `ps` e logs separados por processo (`api`, `workers`) — nunca um `logs`
    genérico que esconda o culpado.
 10. **Docs vivos andam junto.** Mudança de infra atualiza runbooks, diagramas
     (`.md` + `.html`), `.env.example` e índices (`knowledge:build` + `knowledge-v2`
@@ -82,7 +81,7 @@ roda local **e** no CI — não é exceção.
     à mão é sempre erro — o próximo `--check` reprova.
 14. **Teste e2e roda no modo de teste, não "quase produção".** `apps/api/test/setup-e2e.ts`
     fixa `AUTH_REPO=memory` (`??=`): os specs usam os repositórios em memória
-    (`.seed()`); apontar os guards para PG real quebra com
+    (`.seed()`); apontar os guards para o banco real quebra com
     `sessions.seed is not a function` (E-1 — 18 falhas). O job `unit` roda
     `pnpm test:e2e`: suíte e2e verde faz parte do push (42 testes; 2 skips por design).
 

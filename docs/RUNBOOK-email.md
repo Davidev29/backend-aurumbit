@@ -3,7 +3,7 @@
 > Status: **DIAGNÓSTICO COMPLETO — correções de e-mail NÃO implementadas.**
 > Workstream separado do funil de clientes (ver §Funil adiante, que está pronto).
 > Fonte do mapeamento: leitura do código em `apps/api/src/modules/communications`,
-> `apps/workers/src/main.ts`, `libs/resend-adapter` + validação no stack Docker local.
+> `apps/workers/src/main.ts`, `libs/resend-adapter` + validação no stack local.
 
 ## TL;DR
 
@@ -38,7 +38,7 @@ O `runOutboxRelayTick` está implementado e correto
 (`apps/workers/src/queues/outbox.relay.ts` — claim 100, `FOR UPDATE SKIP LOCKED`,
 `jobId = eventId`), mas como recebe um banco que sempre retorna vazio, **nenhum
 evento sai do outbox para qualquer fila**. O próprio código admite no comentário:
-*"TODO: injetar Pool PG por domínio (DATABASE_URL_*) — hoje o tick roda vazio para
+*"TODO: injetar acesso ao banco por domínio — hoje o tick roda vazio para
 não publicar fantasma"*.
 
 ### 2. O consumer de e-mail é no-op 🔴
@@ -66,9 +66,8 @@ destinatário.
 
 ## MailHog também não ajuda (e por isso o debug local engana)
 
-`SMTP_HOST=mailhog` + MailHog na porta 8025 estão no compose, mas **nenhum código
-fala SMTP**: o `ResendClient` faz HTTP direto para `api.resend.com`. MailHog está
-orlado. Para depurar o e-mail de cadastro localmente hoje, use o helper:
+**Nenhum código fala SMTP**: o `ResendClient` faz HTTP direto para
+`api.resend.com`. Para depurar o e-mail de cadastro localmente hoje, use o helper:
 
 ```bash
 bash deploy/scripts/print-verification-token.sh
@@ -147,7 +146,7 @@ O endpoint devolve PII. Um cliente do portal tem JWT válido e poderia mandar
 `x-role: admin`. O `StaffGuard` barra: validado ao vivo — cliente comum com JWT
 válido + header forjado → **403**.
 
-### Validação ao vivo (stack Docker)
+### Validação ao vivo (stack local)
 
 1. `POST /v1/auth/register` (usuário novo) → 201.
 2. `GET /v1/admin/customers` → o novo cadastro aparece como **`PROSPECT`**.
@@ -155,5 +154,5 @@ válido + header forjado → **403**.
 4. `GET /v1/admin/customers` → o **mesmo** cadastro agora é **`ACTIVE`**, com
    **0 licenças** (nunca comprou) — o requisito atendido.
 
-SQL de transição validado direto no Postgres (PROSPECT → ACTIVE, zero rebaixamentos).
+Transição validada no banco (PROSPECT → ACTIVE, zero rebaixamentos).
 16 testes unitários cobrem serviço e guard.

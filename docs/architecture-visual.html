@@ -28,14 +28,14 @@
 <body>
 <header>
   <h1>✨ Aurum Bit — <span>Mapa Visual</span></h1>
-  <p>Monólito modular NestJS · 9 Postgres · Outbox + BullMQ · Asaas · Resend · Admin Next.js — abra este arquivo no navegador.</p>
+  <p>Monólito modular NestJS · SQLite único (Prisma) · Outbox + fila durável · Asaas · Resend · Admin Next.js — abra este arquivo no navegador.</p>
 </header>
 <main>
   <section class="card">
     <h2>1 · Visão de serviços</h2>
-    <p class="sub">Tráfego real em produção. Redis nunca é fonte definitiva.</p>
+    <p class="sub">Tráfego real em produção. A fila nunca é fonte definitiva.</p>
     <div class="row"><div class="box"><b>📱 Produtos</b><small>Win / Mac / Web / App</small></div><span class="arrow">─HTTPS /v1─►</span><div class="box"><b>🧩 API NestJS :3000</b><small>JWT 15min · guards · /health · /metrics</small></div></div>
-    <div class="row"><div class="box"><b>🗄️ Postgres :5432</b><small>banco aurumbit · 9 schemas + PgBouncer :6432</small></div><span class="arrow">◄──►</span><div class="box"><b>⚙️ Workers</b><small>BullMQ + crons · via API interna</small></div><span class="arrow">◄──►</span><div class="box"><b>📮 Redis :6379</b><small>filas + cache 60s</small></div></div>
+    <div class="row"><div class="box"><b>🗄️ SQLite</b><small>aurumbit.db via Prisma · fila queue_*</small></div><span class="arrow">◄──►</span><div class="box"><b>⚙️ Workers</b><small>fila + crons · via API interna</small></div><span class="arrow">◄──►</span><div class="box"><b>📬 Fila SQLite</b><small>queue_* + cache 60s</small></div></div>
     <div class="row"><div class="box"><b>💳 Asaas</b><small>Sandbox-first · webhook + recon</small></div><span class="arrow">◄──►</span><div class="box"><b>✉️ Resend</b><small>14 templates · idempotente</small></div><span class="arrow">◄──</span><div class="box"><b>🖥️ Admin :3001</b><small>BFF httpOnly proxy-ou-mock</small></div></div>
     <div><span class="pill">139 endpoints Nest</span><span class="pill">25 BFF</span><span class="pill">11 queues + 4 tickers</span><span class="pill">377 unit · 42 e2e</span></div>
   </section>

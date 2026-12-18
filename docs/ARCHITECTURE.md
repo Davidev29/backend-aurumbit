@@ -1,6 +1,6 @@
 # Aurum Bit — Arquitetura do Sistema
 
-> Monólito modular NestJS + workers BullMQ + admin Next.js. Postgres único `aurumbit` com 9 schemas por domínio (Fase 9). Outbox + Redis. Asaas Sandbox-first. Resend transacional.
+> Monólito modular NestJS + workers da fila + admin Next.js. SQLite único via Prisma (`prisma/sqlite`) com os 9 domínios lógicos. Outbox transacional + fila durável `node:sqlite`. Asaas Sandbox-first. Resend transacional.
 
 ## 1. Visão e estado atual
 
@@ -9,26 +9,25 @@ Produtos (Win/Mac/Web/App)
   │ HTTPS / check-access / heartbeat / offline-token
   ▼
 API NestJS `apps/api` (:3000, prefixo /v1) ── JWT 15min + refresh rotativo + guards
-  │ Prisma 1 client por domínio (9 DATABASE_URL_* no banco `aurumbit`) · FKs intra-schema RESTRICT + exceção única documentada (ADR-006)
-  ├─ Postgres :5432 — banco `aurumbit`, 9 schemas: auth, customers, products, access, licensing, billing, finance, audit, communications (+ PgBouncer :6432 transaction)
-  ├─ Redis :6379 — BullMQ filas + cache leitura 60s (nunca fonte definitiva)
-  ├─ Workers `apps/workers` — consumers BullMQ + crons (sem HTTP, aplicam via API interna x-internal-key)
-  ├─ Mailhog :1025/:8025 — SMTP fake local
+  │ PrismaService (SQLite único) · FKs RESTRICT + exceção única documentada (ADR-006)
+  ├─ SQLite `prisma/sqlite/aurumbit.db` — 9 domínios lógicos no mesmo schema +
+  │  fila durável `queue_*` (`@aurum-bit/queue`, node:sqlite)
+  ├─ Workers `apps/workers` — consumers da fila + crons (sem HTTP, aplicam via API interna x-internal-key)
   └─ Admin Next.js `apps/admin` (:3001) — BFF httpOnly proxy → Nest, fallback mocks
 ```
 
-**Como está:** Fases 1–9 entregues (Fase 9: banco único `aurumbit` + 9 schemas, ADR-006). Builds api/workers/admin PASS. Unit 475/475, e2e 42/42. Compose config OK. `compose up` requer docker ativo.
+**Como está:** API unit 666/666 (60 suites), fila SQLite 10/10, e2e 42/42. Builds api/workers/admin PASS. O port dos módulos para Prisma/SQLite está mapeado em `prisma/sqlite/README.md`.
 
 ## 2. Como os serviços se comunicam
 
 ### 2.1 Síncrono (request/response)
 - **App → API:** REST `/v1` + `/health/*` + `/webhooks/*` + `/metrics`. JWT Bearer (15min) + SessionGuard (sid ACTIVE) + Mfa/Verified/Roles/CustomerScope. `x-correlation-id` ecoado, `x-org-id` p/ PJ, `Idempotency-Key` em POSTs billing/finance/BFF escrita.
 - **Admin → API:** BFF Next `app/api/**` faz proxy com `aurum_session` httpOnly quando `API_INTERNAL_URL` setado, senão stub `lib/mocks`. Cookies `Secure/HttpOnly/SameSite=Lax`. Middleware barra `/financeiro` sem `finance.read`, `/filas` sem `billing.manage`.
-- **Workers → API:** HTTP interno `POST .../apply|internal/*` com `x-internal-key` (`INTERNAL_WEBHOOK_KEY`, 503 fail-closed). Workers nunca escrevem PG direto.
+- **Workers → API:** HTTP interno `POST .../apply|internal/*` com `x-internal-key` (`INTERNAL_WEBHOOK_KEY`, 503 fail-closed). Workers nunca escrevem no banco direto.
 
 ### 2.2 Assíncrono (eventos, fonte de verdade transacional)
-- **Outbox por domínio:** mesma txn do caso de uso insere `outbox_events (eventId UNIQUE, type, payload sanitizado, correlationId)`. Relay `SKIP LOCKED LIMIT 100` publica BullMQ `jobId=eventId`, marca `published`. Purge 30d.
-- **Filas (jobId=eventId, retry 5x exp, DLQ):** `licensing.evaluate` (repeat 5min→POST access evaluate) · `licensing.sync`→`licensing.dlq` · `billing.webhook.apply`→`billing.dlq` · `billing.recon` (1h + daily 03:00 SP) · `billing.fanout`→`billing.fanout.dlq` · `finance.sync`→`finance.dlq` · `finance.projection.compute` (jobId=scope:ref:hash)→`finance.dlq` · `comm.email.send` (idempotencyKey=eventId→Resend) · relay ticker 30s · projeção invalidação 60min.
+- **Outbox por domínio:** mesma txn do caso de uso insere `outbox_events (eventId UNIQUE, type, payload sanitizado, correlationId)`. Relay (lote 100) publica na fila SQLite `jobId=eventId` (singleton), marca `published`. Purge 30d.
+- **Filas (jobId=eventId, retry 5x exp, DLQ):** `licensing.evaluate` (cron 5min→POST access evaluate) · `licensing.sync`→`licensing.dlq` · `billing.webhook.apply`→`billing.dlq` · `billing.recon` (1h + daily 03:00 SP) · `billing.fanout`→`billing.fanout.dlq` · `finance.sync`→`finance.dlq` · `finance.projection.compute` (jobId=scope:ref:hash)→`finance.dlq` · `comm.email.send` (idempotencyKey=eventId→Resend) · relay ticker 30s · projeção invalidação 60min.
 - **Fluxo canônico compra:** `Order→Invoice pending→Asaas charge→webhook RECEIVED→VALIDATED→APPLIED→Payment CONFIRMED→outbox PaymentConfirmed→fanout→access/licensing (Entitlement+License)→finance (Receivable RECEBIDO+Transaction INCOME)→email payment-confirmed`. Replay = duplicate 200, ilegal = REJECTED + alerta, fora-de-ordem nunca regride terminal.
 - **Reconciliação:** hourly (<7d) + daily 30d pagina Asaas, evento sintético `recon:<id>:<data>` pelo mesmo pipeline, divergência → alerta + `billing.recon.*`.
 
@@ -38,14 +37,13 @@ API NestJS `apps/api` (:3000, prefixo /v1) ── JWT 15min + refresh rotativo +
 ## 3. Como fazer (operacional)
 
 ```bash
-cp .env.example .env && bash deploy/scripts/gen-dev-env.sh   # segredos reais (fail-fast D2-4 rejeita TROCAR_*)
-docker compose -f deploy/docker-compose.yml up --build -d
-bash deploy/scripts/migrate-all.sh        # 9 domínios, set -e
-bash deploy/scripts/seed-all.sh
+cp .env.example .env
+pnpm install && pnpm sqlite:generate && pnpm sqlite:migrate
+pnpm build && pnpm dev
 curl -f http://localhost:3000/health/live    # 200
-curl -f http://localhost:3000/health/ready    # 200 {postgres,redis,dlq}
+curl -f http://localhost:3000/health/ready    # 200 {status,database,dlq}
 curl -f http://localhost:3000/metrics         # http_requests_total
-npm --prefix apps/api run build && npm --prefix apps/api run test && npm --prefix apps/api run test:e2e
+npm --prefix apps/api run build && npm --prefix apps/api run test && pnpm test:e2e
 npm --prefix apps/workers run build && npm --prefix apps/admin run build
 ```
 
@@ -53,9 +51,9 @@ npm --prefix apps/workers run build && npm --prefix apps/admin run build
 - **Reconciliação manual:** worker recon tick ou `POST /v1/billing/webhooks/recon-apply` interno.
 - **Projeções:** `GET /v1/finance/projections?scope=&ref=&tz=` (hit 200 / miss 202+jobId → `GET jobs/:jobId`), `POST recompute` (manage).
 - **Reveal chave:** `POST /v1/licenses/:id/reveal {reason}` (license.read+MFA+10/h+audit).
-- **Backup:** `bash deploy/scripts/backup-check.sh` (exige 1 DB `aurumbit` + 9 schemas; restore probe semanal).
+- **Backup:** cópia consistente do arquivo SQLite (`prisma/sqlite/aurumbit.db`) com envio externo cifrado e restore drill recorrente (script em consolidação).
 - **Carga:** `node deploy/load/smoke.js --base http://localhost:3000` (live/ready/metrics + p99 check-access TODO k6).
-- **Catálogo de plataformas (fonte única):** editar `libs/contracts/src/products.catalog.json` e rodar `pnpm catalog:sync` (deriva o artefato do contrato; api/admin/portal importam `@aurum-bit/contracts` via `workspace:*` — sem cópia por app); arte nova vai em `ASSETS/tags/*` → `python tools/build-tag-icons.py`. O CI reprova drift, artefato legado por app e ícone órfão com `pnpm catalog:check`.
+- **Catálogo de plataformas (fonte única):** editar `libs/contracts/src/products.catalog.json` e rodar `pnpm catalog:sync` (deriva o artefato do contrato; api/admin/portal importam `@aurum-bit/contracts` via `workspace:*` — sem cópia por app); arte nova vai em `ASSETS/tags/*` → `python tools/build-tag-icons.py`. O CI reprova drift, cópia local por app e ícone órfão com `pnpm catalog:check`.
 
 ## 4. Endpoints — o que cada um faz
 

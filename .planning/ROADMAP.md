@@ -10,7 +10,7 @@ Auth, customers, products, access base, admin shell. Guards Jwt→Session→Mfa�
 Licenças + devices + offline 7d (semântica PROJECT §1) + chaves hash/masked/reveal (PROJECT §2).
 
 ## Fase 4 — Faturamento e integrações
-Asaas Sandbox, webhook idempotente + reconciliação (PROJECT §5), Outbox/BullMQ, Resend escopo real (PROJECT §6).
+Asaas Sandbox, webhook idempotente + reconciliação (PROJECT §5), Outbox/fila durável, Resend escopo real (PROJECT §6).
 
 ## Fase 5 — Financeiro e relatórios
 Previsto/pendente/realizado, projeções, `finance.read` explícito escopado (PROJECT §3).

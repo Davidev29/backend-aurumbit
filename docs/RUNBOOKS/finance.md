@@ -2,7 +2,7 @@
 
 Fonte normativa: `PROJECT.md` §§3/5, `docs/ADR-005-finance.md`, `docs/LGPD.md`.
 
-Núcleo PG (outro workstream): `FinanceService` + `FinanceSyncService`
+Núcleo persistido (outro workstream): `FinanceService` + `FinanceSyncService`
 (`POST /v1/finance/internal/sync`) + `ProjectionsService`
 (`GET /v1/finance/projections`, `POST .../recompute`,
 `POST .../internal/compute`, `POST .../internal/transaction-posted`).
@@ -36,7 +36,7 @@ sem remexer saldo, sem reemitir outbox. Transição ilegal → 422 +
 - `RefundCompleted` → Payable `PAGO` + Transaction `EXPENSE`
   (classificação parcial/total em `refundClassification`; o flip do Payment
   no billing é TODO do billing core — escrita cross-schema é proibida).
-- Inspeção hermética (sem PG): `GET /v1/finance/balance|metrics|audit`
+- Inspeção hermética (sem banco externo): `GET /v1/finance/balance|metrics|audit`
   do fluxo canônico (`finance.flow.e2e-spec.ts`).
 
 ## 3. Projeções: hit/miss, 202 e polling
@@ -99,7 +99,7 @@ em massa: pausar produtor, drenar com jobId preservado.
 |---|---|---|
 | `duplicate` alto no sync | retry do relay/fan-out | esperado (200); checar `applied` correspondente |
 | `stale-ignored` em massa | eventos antigos reenfileirados | esperado; checar ordenação do produtor |
-| 202 persistente (job nunca `done`) | worker projection fora / Redis fora | checar `finance.projection.compute` + DLQ; próximo GET recomputa inline se carga baixa |
+| 202 persistente (job nunca `done`) | worker projection fora / fila fora | checar `finance.projection.compute` + DLQ; próximo GET recomputa inline se carga baixa |
 | `finance.dlq` crescendo | API interna fora / poison | §4 |
 | Saldo divergente | UPDATE fora de markReceived/markPaid | proibido (regra de ouro); corrigir via baixa estornada, nunca UPDATE direto |
 | 403 no `/financeiro` | sem `finance.read` | conceder via admin + motivo (§5) |

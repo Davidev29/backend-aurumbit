@@ -17,7 +17,7 @@ Renovação define `starts_at` na confirmação do pagamento (Fase 4 pluga `Paym
 
 ## 2. Devices
 
-- `POST /v1/licenses/:id/devices/link` — deriva `device_hash = HMAC(secret, license_id || app_instance_id)` no backend; limite `maxDevices` (default 3/5 conforme serviço) com `COUNT` dentro da tx sob `FOR UPDATE` na linha da licença (409 `DEVICE_LIMIT`; `COUNT ... FOR UPDATE` é rejeitado pelo PG — 0A000). **Promo/bonificação (PROMO/GUEST): o limite conta máquinas distintas por IP** — reativação do mesmo IP (mesmo com `app_instance_id` novo) reafirma o device sem consumir slot; licenças pagas seguem estritas por instalação. Aceita `ip` explícito (IP local do app) com fallback p/ o IP da conexão. Outbox `DeviceLinked.v1`. Audit `device.link` (só `device_hash`).
+- `POST /v1/licenses/:id/devices/link` — deriva `device_hash = HMAC(secret, license_id || app_instance_id)` no backend; limite `maxDevices` (default 3/5 conforme serviço) com `COUNT` dentro da tx (SQLite serializa escritores; 409 `DEVICE_LIMIT`). **Promo/bonificação (PROMO/GUEST): o limite conta máquinas distintas por IP** — reativação do mesmo IP (mesmo com `app_instance_id` novo) reafirma o device sem consumir slot; licenças pagas seguem estritas por instalação. Aceita `ip` explícito (IP local do app) com fallback p/ o IP da conexão. Outbox `DeviceLinked.v1`. Audit `device.link` (só `device_hash`).
 - `POST /v1/licenses/:id/devices/unlink` — remove vínculo; hash permanece na trilha. Audit `device.unlink`.
 - `POST /v1/licenses/:id/devices/:hash/block` — bloqueia; check nega `DEVICE_BLOCKED`. Audit `device.block`.
 - `POST /v1/licenses/:id/validate` — decisão online (200 sempre; corpo diz allow/deny): vigência + vínculo + clone (`cloned_suspect` → `DeviceCloneSuspected.v1`). **Pública no modo chave** (app instalado sem JWT; credencial = `device_hash`) + rate-limit `devicePoll` (120/min por IP).
@@ -31,7 +31,7 @@ Renovação define `starts_at` na confirmação do pagamento (Fase 4 pluga `Paym
 
 ## 4. Filas (workers)
 
-- `licensing.evaluate` — ticker repeat **5min** → `POST /v1/access/admin/evaluate` (`jobId` por janela `licensing-evaluate:YYYY-MM-DDTHH:MM`). Falha → retry BullMQ.
+- `licensing.evaluate` — ticker repeat **5min** → `POST /v1/access/admin/evaluate` (`jobId` por janela `licensing-evaluate:YYYY-MM-DDTHH:MM`). Falha → retry da fila.
 - `licensing.sync` — consome outbox licensing/access; `jobId = eventId` (dedupe), `attempts 5`, backoff exponencial 2s. Envelope inválido → **DLQ direto** (poison). Transitória esgota attempts → `licensing.dlq` com `dlq:<eventId>` preservando eventId original.
 - `licensing.dlq` — sem consumidor automático; **replay manual**: inspecionar `reason`, corrigir causa, re-adicionar na `licensing.sync` com o mesmo `eventId` (idempotente por `ON CONFLICT(eventId)`).
 - `communications.send` (stub Fase 3) — **TODO(Fase 4)**: Resend real com `idempotencyKey=eventId`, templates versionados (escopo §6). O stub só registra.

@@ -12,8 +12,8 @@ Ecossistema Aurum Bit: produtos Windows/Mac + terminal web + app, backend plataf
 **Monólito modular NestJS** (`apps/api` + `apps/workers`), com:
 
 - Módulos por domínio com fronteiras explícitas (`libs/contracts`, `libs/events` envelope `*.v1`).
-- **Banco por domínio**: 1 Postgres físico, 9 databases lógicos; Prisma 1 schema por domínio; **sem FK cross-DB** (relações por ID lógico + eventos).
-- **Outbox PG + BullMQ/Redis**: worker publica, consumidores idempotentes (`eventId`, `jobId=eventId`), retry + DLQ. Redis nunca é fonte definitiva.
+- **Banco único**: 1 arquivo SQLite, 9 domínios lógicos; Prisma 1 schema por domínio gerado para o schema único; **sem FK cross-domínio** (relações por ID lógico + eventos).
+- **Outbox + fila durável**: worker publica, consumidores idempotentes (`eventId`, `jobId=eventId`), retry + DLQ. A fila nunca é fonte definitiva.
 - Admin em Next.js App Router separado (`apps/admin`), menu por permissões do backend.
 
 ## Alternativas consideradas
@@ -22,14 +22,14 @@ Ecossistema Aurum Bit: produtos Windows/Mac + terminal web + app, backend plataf
 |---|---|
 | Microserviços (1 deploy por domínio) | Custo operacional (9 pipelines, 9 deploys, rede, tracing distribuído) incompatível com time/fase atual; quebra o aceite <10 min |
 | Monolito single-DB com schemas | Acoplamento via FK cross-domínio dificulta extração futura e quebra a regra "sem FK cross-DB" |
-| Serverless por endpoint | Cold-start e limites de conexão PG/Prisma; check-access p99 <50 ms (REQUIREMENTS §2) fica frágil |
+| Serverless por endpoint | Cold-start e limites de conexão do banco/Prisma; check-access p99 <50 ms (REQUIREMENTS §2) fica frágil |
 
 ## Consequências
 
 - (+) Um pipeline CI/CD, um compose local, observabilidade única (`/metrics`, `x-correlation-id`).
 - (+) Extração futura é mecânica: módulo + seu DB + seus tópicos já isolados.
 - (−) Deploy acoplado: mudança em billing redeploya auth (mitigado com testes por domínio + migrate backward-compatible).
-- (−) Escala vertical primeiro; horizontal via réplicas stateless + workers (Redis só fila/cache).
+- (−) Escala vertical primeiro; horizontal via réplicas stateless + workers (fila/cache).
 
 ## Gatilhos de extração (só com motivo concreto)
 

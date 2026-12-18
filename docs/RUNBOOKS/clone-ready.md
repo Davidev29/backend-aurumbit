@@ -1,47 +1,49 @@
-# Runbook — clone→ready <10min (T8 Fase 7)
+# Runbook — clone→ready <10min
 
-Fecha a pendência `PHASE-1-REPORT:26`: validar runtime **clone fresco → `/health/ready` 200 em <10min**, com Docker real, fim a fim.
-
-Script: `deploy/scripts/clone-ready-timer.sh`. Imprime cronômetro por etapa (`clone/build/migrate/seed/ready`) e veredito `<10min PASS` / `>=10min FAIL` (exit 0/1).
+Valida o runtime **clone fresco → `/health/ready` 200 em <10min** no runtime
+SQLite (sem serviço externo de banco/fila).
 
 ## 1. Pré-requisitos
 
-- **Linux** (host ou VPS) com Docker Engine + plugin compose + `git`, `curl`, `bash`.
-- Portas livres: `3000` (api), `5432`, `6379`, `8025`, `3001`.
-- ⚠️ **Windows (win32): não meça aqui.** O build de prod roda no Linux (CI/VPS), nunca no Windows (PLAN §8 — divergência `standalone`). No Windows use só `--help` e `--local --dry-run` (simulação, sem Docker).
+- **Linux** (host ou VPS) com Node ≥ 22.5, pnpm 9, `git`, `curl`, `bash`.
+- Portas livres: `3000` (api), `3001` (admin), `3002` (portal).
+- ⚠️ **Windows (win32): não meça o build de prod aqui.** O build de prod roda no
+  Linux (CI/VPS). No Windows use `pnpm` para dev/test normalmente.
 
 ## 2. Medição canônica (clone fresco real)
 
 ```bash
 git clone --depth 1 <repo-url> /tmp/clone-ready && cd /tmp/clone-ready
-bash deploy/scripts/clone-ready-timer.sh --local
-# ou, sem clonar antes (o script clona sozinho):
-bash deploy/scripts/clone-ready-timer.sh --repo <repo-url>
+cp .env.example .env
+pnpm install --frozen-lockfile
+pnpm sqlite:generate
+pnpm sqlite:migrate
+pnpm build
+pnpm dev &
+# em outro terminal, até o ready responder 200:
+until curl -fsS http://localhost:3000/health/ready | grep -q '"status":"ok"'; do sleep 2; done
 ```
 
-O que ele faz, em ordem: `compose up -d --build` → `migrate-all.sh` (9 domínios no `aurumbit`) → `seed-all.sh` → poll `GET /health/live` + `/health/ready` até 200 com `"status":"ok"` (deadline = orçamento total, default 600s) → gate `forupdate-check` → veredito. Sem `--keep`, o `trap` derruba o compose ao sair — **nenhum container órfão**.
-
-Flags úteis: `--branch <n>`, `--dir <path>`, `--timeout <s>`, `--keep` (debug; derrube depois com `docker compose -f deploy/docker-compose.yml down -v`).
+Anote o tempo de cada etapa: `clone → install → migrate → build → ready`.
 
 ## 3. CI
 
-- Job `prod-config` (todo PR/push, **sem daemon**): `compose config` (prod se `docker-compose.prod.yml` existir — T1 — senão base + WARN), `prisma-validate.sh` (1 entrypoint, 9 schemas), `bash -n` nos scripts. Sem segredos, sem push, sem deploy.
-- Job `clone-ready` (**só nightly `0 4 * * *` / manual**): roda o timer com `--local` (o checkout já é clone fresco). Nunca em PR/push — exige Docker real e ~10min.
+- Job `prod-config` (todo PR/push): `prisma-validate.sh` (9 schemas de domínio),
+  `bash -n` nos scripts, lint/typecheck/test/build. Sem segredos, sem deploy.
+- Job `clone-ready` (**só nightly / manual**): roda a medição em ambiente
+  limpo. Nunca em PR/push — o número só vale em máquina limpa.
 
 ## 4. Resultado (registrar no report da fase)
 
-| Data | Host (OS/docker) | clone | build | migrate | seed | ready | total | Veredito |
+| Data | Host (OS) | clone | install | migrate | build | ready | total | Veredito |
 |---|---|---|---|---|---|---|---|---|
 | _a preencher na VPS/Linux_ | | | | | | | | |
-
-- Simulação local (win32, sem Docker): `305s (05:05) → <10min PASS` (`--local --dry-run`, 2026-10-14, só valida o cronômetro — **não** conta como medição real).
-- Medição real: executar §2 numa VPS/Linux com Docker e preencher a tabela acima; colar o bloco `[timer]` no report da fase.
 
 ## 5. Falhas típicas
 
 | Sintoma | Ação |
 |---|---|
-| `FAIL em 'ready'` + logs do api | `docker compose logs api --tail=200`; checar `.env` (foi criado de `.env.example`?) e `migrate-all.sh` nos 9 domínios |
-| `FAIL em 'clone'` sem `--repo` | fora de git repo: passe `--repo <url>` ou use `--local` dentro do repo |
-| Portas ocupadas | `lsof -i :3000` / pare a stack anterior (`down -v`) antes de medir |
+| `FAIL em 'ready'` | logs do dev (`pnpm dev`); `.env` foi criado de `.env.example`? `pnpm sqlite:migrate` rodou? |
+| `FAIL em 'install'` | lockfile divergente do package.json → rode `pnpm install` e commite o `pnpm-lock.yaml` |
+| Portas ocupadas | `lsof -i :3000` / pare a stack anterior antes de medir |
 | `>=10min FAIL` legítimo | hardware fraco ou primeiro build sem cache; registrar número real no report — o gate é <10min |

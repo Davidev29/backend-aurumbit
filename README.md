@@ -2,11 +2,11 @@
 
 [![Status](https://img.shields.io/badge/status-Fases%201%E2%80%939%20entregues-brightgreen)](./.planning/STATE.md)
 [![API](https://img.shields.io/badge/API-v1-blue)](./docs/API.md)
-[![Tests](https://img.shields.io/badge/tests-475%2F475-brightgreen)](./docs/CI-VERDE.md)
+[![Tests](https://img.shields.io/badge/tests-666%2F666-brightgreen)](./docs/CI-VERDE.md)
 [![Spec](https://img.shields.io/badge/OpenAPI-3.1-orange)](./docs/openapi.yaml)
 [![Docs](https://img.shields.io/badge/swagger-%2Fdocs-informational)](http://localhost:3000/docs)
 
-> Monólito modular NestJS · Postgres único `aurumbit` com 9 schemas por domínio (Fase 9) · Outbox + BullMQ/Redis · Asaas Sandbox-first · Resend transacional · Admin Next.js + Portal público
+> Monólito modular NestJS · SQLite único via Prisma (`prisma/sqlite`) · Fila durável `node:sqlite` · Outbox transacional · Asaas Sandbox-first · Resend transacional · Admin Next.js + Portal público
 
 ## ⚡ TL;DR (comece aqui)
 
@@ -16,16 +16,16 @@
 - **Integrar um programa (app Win/Mac/Web/App) em 5 passos**: veja [§15 — Integração de Produtos](#15-integra%C3%A7%C3%A3o-de-produtos--para-programas-gerenciados-e-parceiros).
 - **Regra de ouro**: a API decide; a UI (e o app) só reflete. Sem cobrança, sem licença.
 
-O Aurum Bit é a plataforma que vende, licencia, cobra e sustenta os produtos Aurum (Windows / Mac / Web / App). Este repositório contém **tudo que roda o negócio**: API, workers assíncronos, painel administrativo, portal público com área do cliente, banco único `aurumbit` com 9 schemas por domínio (roles por domínio, PgBouncer), deploy single-VPS com TLS e backup com restore testado.
+O Aurum Bit é a plataforma que vende, licencia, cobra e sustenta os produtos Aurum (Windows / Mac / Web / App). Este repositório contém **tudo que roda o negócio**: API, workers assíncronos, painel administrativo, portal público com área do cliente, banco SQLite único via Prisma (`prisma/sqlite`, com os 9 domínios lógicos no mesmo schema) e fila durável em `node:sqlite`, com deploy nativo em VPS.
 
-**Estado (Fases 1–9):** Fases 1–7 entregues e verificadas por execução (builds PASS, e2e **42**). Fase 8 executada — modelo comercial licença × assinatura com gating por canal (unit API **464/464**, worker **5/5**, builds PASS, `prisma validate` 9/9; cerimônia operacional na VPS pendente). Fase 9 executada — consolidação `aurumbit` (1 banco, 9 schemas, roles por domínio, FKs RESTRICT, audit particionado, SecurityEvent, envelope de chave, CI 1 entrypoint, backup único; unit API **475/475**; relatório em `.planning/PHASE-9-REPORT.md`).
+**Estado:** API unit **666/666** (60 suites) e e2e **42** verdes; fila SQLite coberta por 10 testes (claim, retry, DLQ, singleton, cron). O port dos módulos para Prisma/SQLite segue a tabela em [`prisma/sqlite/README.md`](prisma/sqlite/README.md).
 
 ```text
 Win / Mac / Web / App ──HTTPS──┐
 Portal :3002 (vitrine+conta) ──┤
-Admin  :3001 (operação) ──BFF───┼──► API NestJS :3000 (/v1) ──► Postgres `aurumbit` (9 schemas) + PgBouncer + Redis BullMQ
-                                │         ▲                             ▲
-                                │         │ x-internal-key              │ claim + publish
+Admin  :3001 (operação) ──BFF───┼──► API NestJS :3000 (/v1) ──► SQLite (`aurumbit.db`) via Prisma
+                                │         ▲                     └─ fila durável `queue_*` (node:sqlite)
+                                │         │ x-internal-key
                                 └─────────┴── Workers (sem HTTP: crons + DLQ + replay)
                                               ▲ Asaas (cobrança) · Resend (e-mail) · Caddy (TLS prod)
 ```
@@ -46,7 +46,7 @@ Admin  :3001 (operação) ──BFF───┼──► API NestJS :3000 (/v1) 
 10. [Quickstart](#10-quickstart)
 11. [Produção single-VPS](#11-produção-single-vps--fase-7)
 12. [Testes e qualidade](#12-testes-e-qualidade)
-13. [Jornada Fases 1–9 e roadmap 10](#13-jornada-fases-19-e-roadmap-10)
+13. [Roadmap](#13-roadmap)
 14. [Documentação](#14-documentação)
 15. [Integração de Produtos — para programas gerenciados e parceiros](#15-integração-de-produtos--para-programas-gerenciados-e-parceiros)
 
@@ -92,12 +92,11 @@ flowchart TB
 
     subgraph backend["Backend"]
         api["API NestJS :3000 — /v1\nGuards: Jwt→Session→Mfa→Verified→Roles→CustomerScope\nIdempotency-Key · x-correlation-id · x-org-id"]
-        workers["Workers (sem HTTP)\nconsumers BullMQ + crons\naplicam via API interna\nx-internal-key · fail-closed 503"]
+        workers["Workers (sem HTTP)\nconsumers da fila + crons\naplicam via API interna\nx-internal-key · fail-closed 503"]
     end
 
     subgraph data["Dados"]
-        pg[("Postgres :5432 — banco aurumbit · 9 schemas\nauth · customers · products\naccess · licensing · billing\nfinance · audit · communications\n+ PgBouncer :6432 (transaction)")]
-        redis[("Redis :6379\nBullMQ filas + cache 60 s\nnunca fonte definitiva")]
+        sqlite[("SQLite `aurumbit.db`\nbanco único via Prisma\n(9 domínios lógicos)\n+ fila `queue_*` (node:sqlite)")]
     end
 
     subgraph ext["Integrações"]
@@ -114,10 +113,9 @@ flowchart TB
     adminUI --> caddy
     caddy --> api
 
-    api --> pg
-    api --> redis
+    api --> sqlite
     workers -->|POST internal apply/sync/compute| api
-    workers --> redis
+    workers --> sqlite
     api --> asaas
     workers --> asaas
     api --> resend
@@ -128,8 +126,8 @@ flowchart TB
 ### 2.2 Síncrono × assíncrono — a regra de ouro
 
 - **Síncrono (request/response):** App/Portal/Admin falam REST com a API. Autenticação JWT 15 min + sessão (`sid ACTIVE`) + MFA step-up + `Verified` + `Roles` + `CustomerScope`. Toda escrita relevante aceita `Idempotency-Key`; todo request carrega `x-correlation-id` ecoado.
-- **Assíncrono (fonte de verdade transacional):** o caso de uso escreve a mudança **e** a linha de `outbox_events` na **mesma transação** do seu banco de domínio. O relay (`SKIP LOCKED`, 30 s, 100 linhas) publica no BullMQ com `jobId = eventId` e marca `published`. Consumidores são idempotentes, com retry exponencial 5× e DLQ + replay auditado. **Workers nunca escrevem no Postgres direto** — aplicam via endpoints internos da API.
-- **Redis nunca decide.** É fila + cache de leitura (60 s). Se cair, o sistema degrada leitura quente; nunca perde escrita.
+- **Assíncrono (fonte de verdade transacional):** o caso de uso escreve a mudança **e** a linha de `outbox_events` na **mesma transação** do banco. O relay (30 s, 100 linhas) publica na fila SQLite com `jobId = eventId` (singleton) e marca `published`. Consumidores são idempotentes, com retry exponencial 5× e DLQ + replay auditado. **Workers nunca escrevem no banco direto** — aplicam via endpoints internos da API.
+- **A fila nunca decide.** É transporte + cache de leitura (60 s). Se a fila estiver indisponível, o sistema degrada leitura quente; nunca perde escrita.
 
 ### 2.3 Ciclo de vida de um request de escrita
 
@@ -137,10 +135,10 @@ flowchart TB
 Cliente ──POST /v1/... + Idempotency-Key + x-correlation-id──► API
   │ 1. Guards (JWT→Session→MFA→Verified→Roles→Scope→Finance/License)
   │ 2. assertTransition(from,to) — ilegal = 422 + REJECTED + alerta
-  │ 3. txn PG do domínio: escreve estado + outbox(eventId UNIQUE)
+  │ 3. txn do banco: escreve estado + outbox(eventId UNIQUE)
   │ 4. 200/201 imediato (ack de webhook Asaas < 2 s, sempre 200)
   ▼
-Relay 30 s ──jobId=eventId──► BullMQ ──► Worker ──x-internal-key──► API interna
+Relay 30 s ──jobId=eventId──► fila SQLite ──► Worker ──x-internal-key──► API interna
   │ fanout: access / licensing / finance / notifications — cada um idempotente
   ▼ DLQ em poison/404 · retry em 5xx/rede · replay manual auditado
 ```
@@ -151,38 +149,39 @@ Relay 30 s ──jobId=eventId──► BullMQ ──► Worker ──x-internal
 
 ```
 apps/api/        NestJS, prefixo /v1 — negócio + webhooks + internos worker→API
-apps/workers/    BullMQ consumers + crons + relay outbox — sem HTTP
+apps/workers/    consumers da fila + crons + relay outbox — sem HTTP
 apps/admin/      Next.js App Router :3001 — operação (dashboard, clientes,
                  cobranças, financeiro, auditoria, filas) via BFF httpOnly proxy-ou-mock
 apps/portal/     Next.js :3002 — vitrine pública + área do cliente (conta,
                  sistemas, faturas, comprar, perfil) via BFF fail-closed
-libs/            contracts · events · observability · security · database (9 clients)
+libs/            contracts · events · observability · security · queue
                  asaas-adapter · resend-adapter · offline-token
-prisma/          1 schema por domínio (auth…communications) no banco `aurumbit` — FKs intra-schema RESTRICT + exceção única documentada (ADR-006)
-deploy/          compose base + override prod + Caddy + PgBouncer + init `aurumbit` (schemas+roles)
-                 scripts migrate/seed/backup/smoke + obs + load
+prisma/          schemas de domínio (auth…communications) + `sqlite/` (schema único
+                 gerado, migration baseline) — ver prisma/sqlite/README.md
+deploy/          scripts de deploy nativo (systemd + Caddy) + migrate/seed/smoke
+                 + obs + load
 docs/            ARCHITECTURE.md (referência) · LGPD · SECURITY · SLOs
                  ADRs · RUNBOOKS · architecture-visual.html
 .planning/       PROJECT · REQUIREMENTS · ROADMAP · STATE · ENDPOINTS-INVENTORY
-                 PHASE-*-PLAN/REPORT (1–7 + plano da 8)
+                 PHASE-*-PLAN/REPORT
 ```
 
 | Camada | Papel | Nunca faz |
 |---|---|---|
 | `apps/api` | Decide, valida, persiste, emite outbox | Nunca consome fila; nunca confia na UI para autorizar |
-| `apps/workers` | Consome fila, reconcilia, agenda, envia e-mail | Nunca expõe HTTP; nunca escreve PG direto |
+| `apps/workers` | Consome fila, reconcilia, agenda, envia e-mail | Nunca expõe HTTP; nunca escreve no banco direto |
 | `apps/admin` | Opera o negócio (suporte, financeiro, auditoria, DLQ) | Nunca autoriza sozinho — backend nega de verdade |
 | `apps/portal` | Vende e atende o cliente final | Nunca exibe `done` sem licença; sem upstream, falha 502 |
-| `libs/*` | Contratos, eventos, crypto, clients PG, adaptadores | Nunca guarda segredo; nunca cruza domínio via FK |
-| `deploy/*` | Sobe, migra, semeia, protege, observa | Nunca commita `.env`; nunca expõe PG/Redis na WAN em prod |
+| `libs/*` | Contratos, eventos, crypto, fila, adaptadores | Nunca guarda segredo; nunca cruza domínio via FK |
+| `deploy/*` | Sobe, migra, semeia, protege, observa | Nunca commita `.env`; nunca expõe o banco na WAN em prod |
 
 ---
 
-## 4. Domínios e o banco único `aurumbit` (Fase 9)
+## 4. Domínios e o banco único
 
-Um Postgres, **1 banco `aurumbit` com 9 schemas isolados por role** (`auth customers products access licensing billing finance audit communications`, via PgBouncer `pool_mode=transaction`). Integridade: FKs intra-schema `ON DELETE RESTRICT` + **exceção única** `customers.identity_id → auth.user_identities`; demais referências cross-domínio são `String` opaca + evento (ADR-006).
+**Um arquivo SQLite** (`prisma/sqlite/aurumbit.db`) com os 9 domínios lógicos no mesmo schema Prisma (`auth customers products access licensing billing finance audit communications`). Integridade: FKs `ON DELETE RESTRICT` + **exceção única** `customers.identity_id → auth.user_identities`; demais referências cross-domínio são `String` opaca + evento (ADR-006). Detalhes do schema em [`prisma/sqlite/README.md`](prisma/sqlite/README.md).
 
-| DB | Guarda | Fonte da verdade para |
+| Domínio | Guarda | Fonte da verdade para |
 |---|---|---|
 | `auth` | Identidade, Credential hash-only, Session (family), Refresh, MFA, EmailVerification, ConsentGrant | Quem é e se pode entrar |
 | `customers` | CustomerProfile PF/PJ, Organization, Membership (OWNER/ADMIN/FINANCE/MEMBER), Consents, GDPR | Quem compra e em nome de quem |
@@ -221,7 +220,7 @@ Portal polling vê licença ──► tela done (só agora)
 
 ```text
 Issue (plaintext 1×) → DB só key_hash + prefix/last4 + key_enc → API/UI só keyMasked (AURUM-••••-••••-AB12)
-  │ link device: HMAC(secret, license||instance), limite com FOR UPDATE, 409 DEVICE_LIMIT
+  │ link device: HMAC(secret, license||instance), limite transacional, 409 DEVICE_LIMIT
   │ rotate 15 min dual-accept · block · clone suspect (geo-IP só em memória, nunca GPS)
   ▼ validate online (sempre 200 no corpo allow/deny — evita retry-storm)
 Offline-JWT: { lic_exp, grace_until, off_exp, ch, tv }
@@ -287,7 +286,7 @@ Cache do check-access inclui channel na chave (sem isso, ALLOW vazaria entre can
 
 ## 8. Eventos, filas e workers
 
-Padrão global: `jobId = eventId` (dedupe BullMQ), retry exponencial 5×, envelope inválido → DLQ direta, `removeOnComplete 1000 / removeOnFail 5000`.
+Padrão global: `jobId = eventId` (singleton/dedupe da fila SQLite), retry exponencial 5×, envelope inválido → DLQ direta.
 
 | Fila | O que move | Ritmo |
 |---|---|---|
@@ -322,8 +321,8 @@ Inventário completo e auditado por leitura direta do código: [`.planning/ENDPO
 | Licensing (15 + 12 flow) | issue (1×) / get / renew / suspend / resume / revoke / **reveal auditado** · devices link/unlink/rotate/block/validate · `GET :id/offline-token` + `POST offline/check` |
 | Billing (25) | customers/sync · invoices + subscriptions + payments + refunds (Idempotency-Key) · `webhooks/asaas` (token timing-safe, sempre 200) + `apply`/`recon-apply` internos |
 | Finance (33) | overview · categories/accounts · receivables/payables + `mark-received/mark-paid` · transactions · balance · projections (hit 200 / miss 202+jobId) + `recompute` · `grants finance.read` · expenses + auto-charge + notifications · `internal/sync` |
-| Comms + Health + Audit | `POST /webhooks/resend` (Svix, sempre 200) · `GET /health/live` (sempre 200) + `/health/ready` (PG+Redis+DLQ warn, nunca 503 por DLQ) · audit via BFF |
-| Admin/ops | DLQ paginado + replay · retenção dry-run · `/metrics` (`http_requests_total`) + correlation Outbox→BullMQ→Resend→Audit |
+| Comms + Health + Audit | `POST /webhooks/resend` (Svix, sempre 200) · `GET /health/live` (sempre 200) + `/health/ready` (banco SQLite + DLQ warn, nunca 503 por DLQ) · audit via BFF |
+| Admin/ops | DLQ paginado + replay · retenção dry-run · `/metrics` (`http_requests_total`) + correlation Outbox→fila→Resend→Audit |
 
 > **Nota de acurácia:** `access/check` e `check-batch` **exigem Bearer JWT** no
 > código atual (não são públicas server-to-server). As divergências entre este
@@ -336,15 +335,20 @@ Inventário completo e auditado por leitura direta do código: [`.planning/ENDPO
 
 ## 10. Quickstart
 
-### 10.1 Local (5 min, requer Docker ativo)
+### 10.1 Local (5 min)
+
+Requisitos: Node ≥ 22.5 e pnpm 9. O banco e a fila são o mesmo arquivo SQLite —
+nenhum serviço externo precisa estar rodando.
 
 ```bash
 cp .env.example .env
-docker compose -f deploy/docker-compose.yml up --build -d
-bash deploy/scripts/migrate-all.sh     # 9 domínios
-bash deploy/scripts/seed-all.sh
-curl -f http://localhost:3000/health/live    # 200 {status:ok}
-curl -f http://localhost:3000/health/ready    # 200 {postgres:up,redis:up,dlq}
+pnpm install
+pnpm sqlite:generate            # Prisma Client do schema único
+pnpm sqlite:migrate             # aplica a migration baseline
+pnpm build
+pnpm dev                       # turbo: api :3000 · admin :3001 · portal :3002 · workers
+curl -f http://localhost:3000/health/live     # 200 {status:ok}
+curl -f http://localhost:3000/health/ready    # 200 {status:ok,database:up,dlq}
 ```
 
 | Serviço | URL | O quê |
@@ -352,48 +356,46 @@ curl -f http://localhost:3000/health/ready    # 200 {postgres:up,redis:up,dlq}
 | API | http://localhost:3000/v1 · `/health/*` · `/metrics` | negócio + webhooks + internos |
 | Admin | http://localhost:3001 | dashboard, clientes, cobranças, financeiro, auditoria, filas |
 | Portal | http://localhost:3002 | vitrine + área do cliente |
-| Mailhog | http://localhost:8025 | e-mails locais (SMTP :1025) |
-| Postgres | localhost:5432 (banco `aurumbit`, 9 schemas) + PgBouncer :6432 | `auth…communications` |
-| Redis | localhost:6379 | filas + cache 60 s |
+| SQLite | `prisma/sqlite/aurumbit.db` | banco único + fila `queue_*` |
 
 ### 10.2 Comandos do dia a dia
 
 ```bash
 pnpm build / pnpm lint / pnpm typecheck          # turbo (ou turbo run <task>)
 npm --prefix apps/api run build && npm --prefix apps/api run test
-npm --prefix apps/api run test:e2e
+pnpm test:e2e
 npm --prefix apps/workers run build && npm --prefix apps/admin run build
-node deploy/load/smoke.js --base http://localhost:3000
-bash deploy/scripts/backup-check.sh              # exige 1 DB aurumbit + 9 schemas
-bash deploy/scripts/clone-ready-timer.sh --dry-run
+pnpm sqlite:schema / pnpm sqlite:generate / pnpm sqlite:migrate
+cd docs/knowledge-v2 && npm run rebuild          # grafo de conhecimento
 ```
 
 > `NEXT_PUBLIC_*` é assada no `next build` — trocar valor exige rebuild + redeploy. Build de prod sempre no Linux (CI/VPS), nunca no Windows.
 
 ---
 
-## 11. Produção single-VPS — Fase 7
+## 11. Produção single-VPS
 
-Um compose, três hosts, zero porta na WAN:
+Três hosts, zero porta na WAN, processos sob systemd:
 
 ```text
 Internet ──443──► Caddy (TLS + HSTS + www→apex)
   ├── aurumbit.com       → 127.0.0.1:3002 (portal)
   ├── admin.aurumbit.com → 127.0.0.1:3001 (admin)
   └── api.aurumbit.com   → 127.0.0.1:3000 (api)
-postgres→migrate(one-shot 9 domínios)→api→portal · workers após migrate · mailhog só com --profile dev
+API/workers/admin/portal via systemd (deploy/systemd/*.service) · SQLite local
 ```
 
 ```bash
-docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
-bash deploy/scripts/gen-prod-env.sh      # gera .env.prod (chmod 600, nunca commitado)
-bash deploy/scripts/seed-prod.sh         # admin + grant + catálogo (upserts idempotentes)
-bash deploy/scripts/smoke-prod.sh        # 8 checks TAP (webhook duplicado incluso)
-bash deploy/scripts/pg-backup.sh         # dump cifrado + rclone off-VPS + retenção 14 d
-bash deploy/scripts/pg-restore-probe.sh  # restaura restore_probe_aurumbit e checa 9 schemas + contagens
+sudo -u aurum bash deploy/deploy-native.sh   # pull + install + build + restart + smoke
+bash deploy/scripts/gen-prod-env.sh          # gera .env.prod (chmod 600, nunca commitado)
+bash deploy/scripts/seed-prod.sh             # admin + grant + catálogo (upserts idempotentes)
+bash deploy/scripts/smoke-prod.sh            # checks TAP
+pnpm sqlite:migrate                          # em prod: prisma migrate deploy --schema prisma/sqlite/schema.prisma
 ```
 
-**Gates antes do corte de DNS:** TTL 300 com 24–48 h de antecedência, SPF/DKIM/DMARC da Resend, `curl --resolve` verde na VPS, primeira cobrança em valor mínimo com estorno, `LICENSE_MASTER_KEY_PATH` (arquivo 0600 via volume) com cópia cifrada off-VPS **antes** da primeira licença (perdê-la é irreversível), purge só com restore recorrente verde. Rollback: tag SHA anterior + reload Caddy + `up -d` + rollback DNS (minutos). Runbook executável por terceiro: [`docs/RUNBOOKS/deploy.md`](docs/RUNBOOKS/deploy.md).
+**Backup:** o alvo é o arquivo SQLite (`prisma/sqlite/aurumbit.db`) copiado de forma consistente com WAL, cifrado e enviado off-VPS, com drill de restore recorrente (script em consolidação junto do deploy).
+
+**Gates antes do corte de DNS:** TTL 300 com 24–48 h de antecedência, SPF/DKIM/DMARC da Resend, `curl --resolve` verde na VPS, primeira cobrança em valor mínimo com estorno, `LICENSE_MASTER_KEY_PATH` (arquivo 0600) com cópia cifrada off-VPS **antes** da primeira licença (perdê-la é irreversível), purge só com restore recorrente verde. Rollback: tag SHA anterior + reload Caddy + restart systemd + rollback DNS (minutos). Runbook executável por terceiro: [`docs/RUNBOOKS/deploy.md`](docs/RUNBOOKS/deploy.md).
 
 ---
 
@@ -402,31 +404,25 @@ bash deploy/scripts/pg-restore-probe.sh  # restaura restore_probe_aurumbit e che
 | Gate | Resultado verificado |
 |---|---|
 | Builds `api` + `workers` + `admin` + `portal (tsc)` | PASS |
-| Unit API | **464/464** (47 suites; baseline 429 da Fase 7 preservada, +35 da Fase 8, zero regressão) |
+| Unit API | **666/666** (60 suites) |
+| Fila SQLite | **10/10** (claim, retry, DLQ, singleton, cron) |
 | Worker | **5/5** (node:test `licensing.issue`: issue → duplicate, DLQ, retry) |
-| E2E API | **42/42** preservados (licensing, offline, billing, finance flows) |
-| Infra como código | `bash -n` 15/15 · `compose config` + validação semântica (loopback, depends, restart, mem) · `prisma validate` 9/9 no CI |
-| Tracer Fase 7 (T0) | Vitrine via API + teste negativo anti-mock (sem API → 502 visível) |
-| Tracer Fase 8 (T0) | `ONE_TIME` fim a fim: checkout PENDING → confirmado 2× mesmo `eventId` → 1 licença `lifetime` → `DESKTOP ALLOW` / `WEB CHANNEL_MISMATCH` → 2ª entrega DUPLICATE |
+| E2E API | **42/42** (licensing, offline, billing, finance flows) |
+| Infra como código | `bash -n` dos scripts · `prisma validate` 9/9 no CI |
+| Tracer (T0) | Vitrine via API + teste negativo anti-mock (sem API → 502 visível) |
+| Tracer comercial (T0) | `ONE_TIME` fim a fim: checkout PENDING → confirmado 2× mesmo `eventId` → 1 licença `lifetime` → `DESKTOP ALLOW` / `WEB CHANNEL_MISMATCH` → 2ª entrega DUPLICATE |
 
-Qualidade contínua: `lint → typecheck → test → build → prisma validate (9) → e2e → smoke local → smoke prod` + jobs CI (`prod-config`, `clone-ready` nightly, `secrets`/gitleaks). Incidente registrado com transparência no `PHASE-7-REPORT.md` (`.env` local vazou em output de auditoria — sem repo git, sem risco de commit; rotação recomendada se compartilhado).
+Qualidade contínua: `lint → typecheck → test → build → prisma validate (9) → e2e → smoke local → smoke prod` + jobs CI (`clone-ready` nightly, `secrets`/gitleaks).
 
 ---
 
-## 13. Jornada Fases 1–9 e roadmap 10
+## 13. Roadmap
 
-| Fase | Entrega | Status |
-|---|---|---|
-| 1 — Fundação | Monorepo pnpm+turbo, Nest stub, 9 schemas, compose 6 serviços, CI, observabilidade base | ✅ concluída (runtime < 10 min herdado p/ Fase 7) |
-| 2 — Identidade e acesso | Auth completa, customers PF/PJ, products+access base, guards Jwt→…→CustomerScope, admin shell | ✅ 28 unit + 20 e2e |
-| 3 — Licenciamento | Licenses + devices + offline 7 d + chaves hash/masked/reveal + evaluator 5 min | ✅ 137 unit + 30 e2e |
-| 4 — Faturamento | Asaas Sandbox-first, webhook idempotente + reconciliação, outbox/BullMQ, Resend 14 templates | ✅ 275 unit + 35 e2e |
-| 5 — Financeiro | Previsto/pendente/realizado, projeções hit/miss/202, sync billing→finance, `finance.read` escopado | ✅ 326 unit + 42 e2e |
-| 6 — Robustez | DLQ replay, retenção, backup-check, ready warn, helmet/CSP, GDPR real, `/metrics`, smoke | ✅ 377 unit + 42 e2e + ARCHITECTURE + README |
-| 7 — Produção VPS | Portal no compose, override prod loopback, Caddy TLS, `.env` prod, seed real, backup DR + probe + dead-man, smoke prod, runbook, clone→ready | ✅ código verificado localmente; up real + reboot + monitores na VPS pendentes |
-| 8 — Modelo comercial | `billingInterval` + `kind=lifetime` + channel WEB/DESKTOP + gating server-side + checkout real + catálogo `ONE_TIME` + BFF fail-closed total | ✅ executada (código verificado; cerimônia VPS pendente — plano ONE_TIME ativo + compra mínima) |
-| 9 — Consolidação `aurumbit` | 1 banco + 9 schemas, roles por domínio, FKs RESTRICT + exceção única, audit particionado, SecurityEvent, envelope de chave, CI 1 entrypoint, backup único | ✅ executada (`.planning/PHASE-9-REPORT.md`; unit 475/475; gates vivos na VPS/CI pendentes) |
-| 10 — Sync offline-first | `SYNC-PROTOCOL.md` (pull cursorado + push idempotente, tombstones, LWW), `SyncCursor`, piloto 1 entidade, motor desktop, `sync_lag_*` | ⏳ por último (depende de 8–9) |
+| Frente | Próximo passo |
+|---|---|
+| Port Prisma/SQLite | portar os módulos restantes para `PrismaService` — tabela viva em [`prisma/sqlite/README.md`](prisma/sqlite/README.md) |
+| Deploy nativo | consolidar migrate/backup/smoke no runtime SQLite (deploy nativo já usa systemd + Caddy) |
+| Sync offline-first | `SYNC-PROTOCOL.md` (pull cursorado + push idempotente, tombstones, LWW), `SyncCursor`, piloto 1 entidade, motor desktop, `sync_lag_*` |
 
 ---
 
@@ -434,10 +430,11 @@ Qualidade contínua: `lint → typecheck → test → build → prisma validate 
 
 - **API (integração e referência `v1`):** [`docs/API.md`](docs/API.md) — como conectar, os 4 modos de auth, contrato de envio dos programas gerenciados (ativação/validação/offline-token) e divergências conhecidas · spec [OpenAPI 3.1](docs/openapi.yaml) · **Swagger UI servido pela API em `/docs`** (`/docs-json`, `/docs-yaml`; ligado fora de produção, em prod exige `SWAGGER_ENABLED=true`)
 - **Arquitetura (leia primeiro):** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) · visual interativo `docs/architecture-interactive.html` · inventário [`.planning/ENDPOINTS-INVENTORY.md`](.planning/ENDPOINTS-INVENTORY.md)
-- **Decisões:** [`.planning/PROJECT.md`](.planning/PROJECT.md) §§1–6 (offline, chaves, `finance.read`, IP/device/geo, idempotência, templates) · `docs/ADR-00{1,2,3,4,5}.md`
+- **Banco e fila:** [`prisma/sqlite/README.md`](prisma/sqlite/README.md) · [`docs/ADR-007-sqlite.md`](docs/ADR-007-sqlite.md)
+- **Decisões:** [`.planning/PROJECT.md`](.planning/PROJECT.md) §§1–6 (offline, chaves, `finance.read`, IP/device/geo, idempotência, templates) · `docs/ADR-00{2,3,4,5}.md`
 - **Operação:** [`docs/RUNBOOKS/deploy.md`](docs/RUNBOOKS/deploy.md) · `env-prod.md` · `auth/billing/finance/licensing/health/correlation/webhook-replay/clone-ready.md`
 - **Compliance:** [`docs/LGPD.md`](docs/LGPD.md) · [`docs/SECURITY.md`](docs/SECURITY.md) · [`docs/SLOs.md`](docs/SLOs.md)
-- **Histórico:** [`.planning/PHASE-1-REPORT.md`](.planning/PHASE-1-REPORT.md) … `PHASE-7-REPORT.md` · [`ROADMAP.md`](.planning/ROADMAP.md) · [`STATE.md`](.planning/STATE.md) · [`REQUIREMENTS.md`](.planning/REQUIREMENTS.md)
+- **Planejamento:** [`ROADMAP.md`](.planning/ROADMAP.md) · [`STATE.md`](.planning/STATE.md) · [`REQUIREMENTS.md`](.planning/REQUIREMENTS.md)
 
 
 ---
@@ -474,7 +471,7 @@ Qualidade contínua: `lint → typecheck → test → build → prisma validate 
 
 | Ambiente | Base URL |
 |---|---|
-| Local (Docker) | `http://localhost:3000` |
+| Local | `http://localhost:3000` |
 | Produção | `https://api.aurumbit.com` |
 
 Prefixo de negócio: `/v1`. Fora do prefixo: `/health/*`, `/metrics`, `/admin/queues`,

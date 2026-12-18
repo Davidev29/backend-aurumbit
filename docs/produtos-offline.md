@@ -3,7 +3,7 @@
 > Escopo: como um produto nasce no admin, como a licença chega ao comprador e
 > como a ferramenta 100% offline consome/valida com segurança. Fonte normativa:
 > `.planning/PROJECT.md` (§1 offline/graça, §2 chaves) + `docs/design-system/DS.md`.
-> Estado atual: **backend real ligado** (Nest + PG + disco VPS); stubs do BFF
+> Estado atual: **backend real ligado** (Nest + SQLite + disco VPS); stubs do BFF
 > servem só sem `API_INTERNAL_URL`. Admin: `apps/admin/app/(app)/produtos`.
 
 ## 1. Criar o produto (admin → `/produtos` → Novo produto)
@@ -38,7 +38,7 @@
 ## 2. Compra → licença do produto (na efetividade da compra, NUNCA na tela do produto)
 
 - `POST /v1/licenses` (`IssueLicenseDto`: ownerType/ownerId/productId/planId?/
-  kind monthly|annual) — PG, outbox `LicenseIssued`, `ownerLabel` opcional p/
+  kind monthly|annual) — banco, outbox `LicenseIssued`, `ownerLabel` opcional p/
   agregados sem lookup cross-schema.
 - Resposta: `{ license: MaskedLicense, key }`. O **plaintext `AURUM-XXXX-XXXX-XXXX`
   (CSPRNG 128-bit) trafega UMA única vez**; o banco guarda só `key_hash`
@@ -54,7 +54,7 @@
   `starts_at = max(now, expires_at)`); revogada/suspensa/pendente não renova
   (409). A anterior é **desativada com motivo + `replacedBy`** (bump
   `token_version`, invalida JWTs/offline-tokens no próximo online) e
-  **preservada no histórico PG** (`GET /v1/licenses/:id/history`, outbox
+  **preservada no histórico do banco** (`GET /v1/licenses/:id/history`, outbox
   append-only: motivo, encerrada em, substituída por).
 - Enquanto **estiver pagando, o acesso persiste**: cada renovação emite nova
   chave com continuidade (sem lacuna); a renovação-com-troca ainda desativa a

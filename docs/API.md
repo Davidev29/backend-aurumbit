@@ -58,8 +58,7 @@ Internet ──443──► Caddy (TLS + HSTS)
 
 | Ambiente | Base URL | Observação |
 |---|---|---|
-| Local (Docker) | `http://localhost:3000` | `docker compose -f deploy/docker-compose.yml up` |
-| Local (host) | `http://localhost:3000` | `PORT` default 3000 |
+| Local | `http://localhost:3000` | `pnpm dev` (`PORT` default 3000) |
 | Produção | `https://api.aurumbit.com` | Exige TLS; só `443` exposta na WAN |
 
 **Prefixo global:** `/v1` (definido em `apps/api/src/main.ts` com `setGlobalPrefix`).
@@ -103,8 +102,8 @@ consumidores **ignoram** campos desconhecidos; nunca renomear/remover/estreitar.
 
 - **Produção:** somente `https://`. Caddy termina TLS, aplica HSTS
   (`max-age=31536000; includeSubDomains`) e redireciona `www → apex`.
-- **Sem porta exposta na WAN:** `3000/3001/3002/5432/6379/6432` escutam em
-  `127.0.0.1` (override `deploy/docker-compose.prod.yml`).
+- **Sem porta exposta na WAN:** `3000/3001/3002` escutam em
+  `127.0.0.1` (Caddy na frente; unidades systemd).
 
 ### 3.2 CORS é *fail-closed*
 
@@ -240,7 +239,7 @@ Rotas de programa são `@Public()` e protegidas apenas por **rate-limit por IP**
 
 ### 4.3 Worker → API — `x-internal-key`
 
-Workers (BullMQ) **nunca escrevem no Postgres direto**; aplicam mudanças via
+Workers **nunca escrevem no banco direto**; aplicam mudanças via
 endpoints internos da API com `x-internal-key: <INTERNAL_WEBHOOK_KEY>`
 (comparação timing-safe). **Sem a chave configurada ⇒ 503 fail-closed** (nunca
 "aberto por engano"). Onde `INTERNAL_PROJECTION_KEY` é lido, é o
@@ -288,7 +287,7 @@ O envelope de erro é `ApiError` (`libs/contracts/src/index.ts`):
 | 429 | `RATE_LIMITED` | excedeu preset; vem `Retry-After` e `RateLimit-Policy` |
 | 500 | `INTERNAL` | inesperado (sem detalhe sensível) |
 | 502 | `UPSTREAM_MISSING` / `UPSTREAM_UNAVAILABLE` | **BFF** sem backend (fail-closed, nunca mock silencioso) |
-| 503 | `SERVICE_UNAVAILABLE` | `internal/*` sem chave configurada; `health/ready` com PG/Redis down |
+| 503 | `SERVICE_UNAVAILABLE` | `internal/*` sem chave configurada; `health/ready` com o banco indisponível |
 
 ### 5.1 Dois casos em que **HTTP 200 não é sucesso**
 
@@ -362,13 +361,13 @@ herméticos).
 | Método | Rota | Auth | Resposta |
 |---|---|---|---|
 | GET | `/health/live` | 🔓 | `200 {"status":"ok"}` — sempre 200 se o processo vive |
-| GET | `/health/ready` | 🔓 | `200 {status,postgres,redis,dlq}` ou `503` se PG/Redis down; `dlq.warn` **nunca** derruba sozinho |
+| GET | `/health/ready` | 🔓 | `200 {status,database,dlq}` ou `503` se o banco estiver fora; `dlq.warn` **nunca** derruba sozinho |
 | GET | `/metrics` | 🔓 (rede interna) | Prometheus, inclui `http_requests_total` |
-| GET | `/admin/queues` | 🔓 (stub) | Bull Board |
+| GET | `/admin/queues` | 🔓 (stub) | status das filas |
 
 ```bash
 curl -f http://localhost:3000/health/ready
-# → 200 {"status":"ok","postgres":"up","redis":"up","dlq":{"depth":0,"warn":false}}
+# → 200 {"status":"ok","database":"up","dlq":{"pending":0,"perQueue":{},"warn":false}}
 ```
 
 ### 8.2 Auth (`/v1/auth`)
@@ -457,7 +456,7 @@ Core em `/v1/licenses` (`licensing.controller.ts`):
 | GET | `/v1/licenses?ownerType=&ownerId=&productId=&status=` | 🔒/🛡 | — | `{items:[…]}` |
 | GET | `/v1/licenses?mine=1` | 🔒 | — | licenças do titular (`ownerId` = identityId do JWT) |
 | GET | `/v1/licenses/:id` | 🔒 | — | licença **mascarada** |
-| GET | `/v1/licenses/:id/history` | 🛡 | — | histórico append-only (PG outbox) |
+| GET | `/v1/licenses/:id/history` | 🛡 | — | histórico append-only (outbox) |
 | POST | `/v1/licenses` | 🛡 | `IssueLicenseDto` | emite licença; **plaintext 1x** |
 | POST | `/v1/licenses/trial-issue` | 🛡 | `TrialIssueRequest` | lote demo/promo (trial/lifetime) |
 | POST | `/v1/licenses/:id/renew` | 🛡 | `{kind?}` | renova (nova linha/chave, continuidade) |
@@ -854,7 +853,7 @@ curl -s -X POST "$API/v1/licenses/lic_1/reveal" \
 | §1 prefixo/exceções | `apps/api/src/main.ts` |
 | §2 convenções | `libs/contracts/src/index.ts`, `apps/api/src/modules/licensing/dto.ts` (comentário de padrão) |
 | §3 CORS/helmet | `apps/api/src/common/http/security.ts`, `main.ts` |
-| §3.5 Swagger UI | `apps/api/src/common/openapi/swagger.ts`, `main.ts`, `apps/api/src/config/env.schema.ts`, `apps/api/Dockerfile` |
+| §3.5 Swagger UI | `apps/api/src/common/openapi/swagger.ts`, `main.ts`, `apps/api/src/config/env.schema.ts`, `deploy/systemd/aurum-api.service` |
 | §4.1 JWT/guards | `apps/api/src/common/auth/jwt.service.ts`, `jwt-payload.ts`, `common/guards/*` |
 | §4.2 device_hash | `apps/api/src/modules/licensing/devices.service.ts` (`resolveDeviceHash`) |
 | §4.3 `x-internal-key` | `modules/billing/webhook.controller.ts`, `modules/finance/sync.controller.ts`, `modules/finance/projections.guard.ts` |
@@ -902,7 +901,7 @@ Registradas para você decidir o alinhamento; **nenhuma** impede a integração.
 | 2 | `activate-by-key` e `{id}/validate` são públicos; o `check-access` (para programas) exigiria credencial de serviço — hoje só JWT de usuário. Falta *service-token* dedicado para o app instalado chamar `check-access`. | TODO em `access.controller.ts` / `access-admin.controller.ts` |
 | 3 | RBAC é **stub** (`x-role`, `x-service-token`, `x-mfa`, `x-scope`) em vez da cadeia Roles/Scope real. | `modules/*/admin.guard.ts` |
 | 4 | `ActivationResultSchema` (contrato zod) tipa `off_exp` como `string`, mas o servidor devolve **número** (epoch s). `ACTIVATION.md` também diz string. | `libs/contracts/src/activation.ts` × `offline-token.service.ts` |
-| 5 | Duas superfícies de licença coexistindo (`licensing.controller.ts` core PG × `licenses.controller.ts` flow stub), com rotas de mesmo nome; o core "sombreia" as do flow onde colidem. | `modules/licensing/*` |
+| 5 | Duas superfícies de licença coexistindo (`licensing.controller.ts` core persistido × `licenses.controller.ts` flow stub), com rotas de mesmo nome; o core "sombreia" as do flow onde colidem. | `modules/licensing/*` |
 | 6 | `http-exception.filter.ts` ainda é passthrough mínimo: **não** garante o `correlationId` dentro do corpo do erro nem mapeia erros de domínio (TODO T5). O envelope `ApiError` é o contrato-alvo, não universalmente aplicado. | `common/filters/http-exception.filter.ts` |
 | 7 | `docs/produtos-offline.md` menciona upload de imagem e `GET /v1/products/:code/images` — confirme o caminho vigente (`product-images.controller.ts`) antes de depender dele. | `docs/produtos-offline.md` §1 |
 | 8 | `openapi.yaml` cobre a **superfície de integração** (auth, access, licensing/app, catálogo, checkout, health). Admin/finance/worker-internos estão só aqui no Markdown. | `docs/openapi.yaml` |

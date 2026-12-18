@@ -7,44 +7,42 @@
 ```mermaid
 flowchart LR
   P["Produtos<br/>Win / Mac / Web / App"] -->|HTTPS /v1| API["API NestJS :3000<br/>monólito modular"]
-  API --> PG[("Postgres :5432<br/>banco aurumbit · 9 schemas<br/>+ PgBouncer :6432")]
-  API --> RD[("Redis :6379<br/>BullMQ + cache 60s")]
+  API --> DB[("SQLite `aurumbit.db`<br/>banco único via Prisma<br/>+ fila `queue_*`")]
   W["Workers<br/>consumers + crons"] -->|HTTP interno<br/>x-internal-key| API
-  W --> RD
-  W --> PG
+  W --> DB
   API -->|webhook| AS["Asaas<br/>Sandbox-first"]
   AS -->|webhook + recon| API
-  API -->|eventos| RS["Resend<br/>14 templates"] 
+  API -->|eventos| RS["Resend<br/>14 templates"]
   AD["Admin Next.js :3001<br/>BFF httpOnly"] -->|proxy ou mock| API
-  MH["Mailhog :8025"] -.->|SMTP local| API
 ```
 
-## 2. Contêineres e bancos por domínio
+## 2. Módulos e o banco único
 
 ```mermaid
 flowchart TB
   subgraph API2["apps/api — módulos"]
     A1[auth] --- A2[customers] --- A3[products] --- A4[access] --- A5[licensing] --- A6[billing] --- A7[finance] --- A8[audit] --- A9[communications]
   end
-  A1 -->|String opaco, sem FK cross| DB1[("auth_db")]
-  A2 --> DB2[("customers_db")]
-  A3 --> DB3[("products_db")]
-  A4 --> DB4[("access_db")]
-  A5 --> DB5[("licensing_db")]
-  A6 --> DB6[("billing_db")]
-  A7 --> DB7[("finance_db")]
-  A8 --> DB8[("audit_db")]
-  A9 --> DB9[("communications_db")]
+  A1 --> PS["PrismaService<br/>cliente único"]
+  A2 --> PS
+  A3 --> PS
+  A4 --> PS
+  A5 --> PS
+  A6 --> PS
+  A7 --> PS
+  A8 --> PS
+  A9 --> PS
+  PS --> DB[("SQLite `aurumbit.db`<br/>auth_* · customers_* · …<br/>(prefixo por domínio)")]
 ```
 
-## 3. Comunicação assíncrona (Outbox + BullMQ)
+## 3. Comunicação assíncrona (Outbox + fila SQLite)
 
 ```mermaid
 sequenceDiagram
-  participant App as Caso de uso (txn PG)
+  participant App as Caso de uso (txn do banco)
   participant OB as outbox_events (eventId UNIQUE)
   participant RL as Relay (SKIP LOCKED 100)
-  participant Q as BullMQ (jobId=eventId, 5x exp, DLQ)
+  participant Q as Fila SQLite (jobId=eventId, 5x exp, DLQ)
   participant WK as Worker (aplica via API interna)
   App->>OB: INSERT na mesma txn
   RL->>OB: claim + publish + mark published
@@ -103,4 +101,4 @@ flowchart TB
 | finance.sync | outbox billing | finance.dlq |
 | finance.projection.compute | 202/recompute | finance.dlq |
 | comm.email.send | fanout | comm.email.dlq |
-| outbox relay | 30s × 9 schemas | — |
+| outbox relay | 30s × 9 domínios | — |

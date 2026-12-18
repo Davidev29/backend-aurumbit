@@ -63,7 +63,7 @@ sem bloquear leitura. Leitura financeira é concessão explícita escopada
   estável, retry exp + DLQ `finance.dlq`, métricas `finance.*`, ticker de
   invalidação; filas `billing.*` intactas (sem duplicação).
 - (−) Fluxo hermético (`finance-flow.*`, in-memory p/ e2e) duplica em
-  miniatura o contrato do núcleo PG — divergência futura exige alinhar os
+  miniatura o contrato do núcleo persistido — divergência futura exige alinhar os
   dois (o e2e trava o contrato canônico).
 - (−) `FinanceReadGuard` ainda é stub (`x-role`/`x-finance-read`); RBAC real
   (Membership/RoleGrant) é TODO com o dono do auth.

@@ -10,7 +10,7 @@ Contrato (REQUIREMENTS §4, PROJECT §5): `eventId` = idempotência
 HTTP (x-correlation-id)
   → 1. Outbox/persistência : EmailService.requestEmail persiste `correlationId`
        (apps/api/src/modules/communications/email.service.ts)
-  → 2. BullMQ              : toSendJob inclui `correlationId`; jobId = eventId
+  → 2. Fila                : toSendJob inclui `correlationId`; jobId = eventId
        (apps/api/src/modules/communications/email-consumer.ts);
        relay genérico preserva quando a linha carrega (common/outbox/outbox-relay.ts#envelopeOf)
   → 3. Resend              : Idempotency-Key = eventId (sempre);

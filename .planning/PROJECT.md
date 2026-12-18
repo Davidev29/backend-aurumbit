@@ -5,8 +5,8 @@ Ecossistema Aurum Bit: produtos Windows/Mac + terminal web + app, backend plataf
 
 ## Decisões vinculantes
 - **Monólito modular NestJS** (`apps/api` + `apps/workers`), extração só com gatilho concreto.
-- **Banco único `aurumbit`, 9 schemas** (auth, customers, products, access, licensing, billing, finance, audit, communications). Fronteira por schema + módulo + outbox. Default sem FK cross-schema; **exceção única:** `customers.identity_id → auth.user_identities` (`RESTRICT`); intra-schema `RESTRICT` (ver `docs/ADR-006-consolidacao-single-db.md`).
-- **Outbox PG + BullMQ/Redis**. Worker publica, consumidores idempotentes, retry + DLQ. Redis nunca é fonte definitiva.
+- **Banco único SQLite, 9 domínios lógicos** (auth, customers, products, access, licensing, billing, finance, audit, communications). Fronteira por domínio + módulo + outbox. Default sem FK cross-domínio; **exceção única:** `customers.identity_id → auth.user_identities` (`RESTRICT`); intra-domínio `RESTRICT` (ver `docs/ADR-007-sqlite.md`).
+- **Outbox + fila durável (SQLite)**. Worker publica, consumidores idempotentes, retry + DLQ. A fila nunca é fonte definitiva.
 - **Titular: ambos** — PF global + Organização PJ opcional via Membership (OWNER/ADMIN/FINANCE/MEMBER).
 - **Vigência licença:** inicia na **confirmação do pagamento**.
 - **Tolerância:** 3 dias degradado, depois suspende. Ver § Offline.
@@ -44,7 +44,7 @@ Ecossistema Aurum Bit: produtos Windows/Mac + terminal web + app, backend plataf
 - Consentimento/Retenção documentados em LGPD.md; `gdpr/erase` apaga raw, mantém hashes p/ obrigação legal até prazo.
 
 ## §5 Idempotência, fora de ordem, reconciliação Asaas
-- Chaves: `Idempotency-Key` em POSTs, `UNIQUE(provider,externalId)` em Payment/Refund/WebhookReceipt, `UNIQUE(eventId)` em ProcessedEvent/Outbox, `jobId=eventId` no BullMQ, `idempotencyKey=eventId` no Resend.
+- Chaves: `Idempotency-Key` em POSTs, `UNIQUE(provider,externalId)` em Payment/Refund/WebhookReceipt, `UNIQUE(eventId)` em ProcessedEvent/Outbox, `jobId=eventId` na fila, `idempotencyKey=eventId` no Resend.
 - Webhook: `RECEIVED → VALIDATED → APPLIED/REJECTED/DUPLICATE`. `ON CONFLICT(provider,externalId) DO NOTHING` → 200 duplicate. `assertTransition(from,to)`; ilegal → REJECTED + alerta, sem sobrescrever.
 - Fora de ordem: consumidor checa `version/occurredAt` e estado atual antes de aplicar; evento antigo nunca regride estado terminal (CONFIRMED/REFUNDED). `PaymentConfirmed` exige `paidAt + amount` casando.
 - Reconciliação: hourly (pendentes <7d) + daily 03:00 America/Sao_Paulo (30d). Pagina Asaas, compara `externalId→status`, cria evento sintético `RECONCILIATION` (`recon:<id>:<data>`) pelo mesmo pipeline. Divergência valor/estado → alerta + e-mail admin. Métricas `billing.recon.*`.

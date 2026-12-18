@@ -18,8 +18,8 @@ O papel da app (`app_audit_append`) tem **só `INSERT` + `SELECT`**; qualquer
 
 ## 1. Leitura — SEMPRE na parent
 
-O Postgres faz pruning automático das partições mensais. Nunca selecione
-partição nominal (`audit_events_2026_10`) direto, salvo export/detach.
+A trilha é append-only: nunca UPDATE/DELETE. Consultas usam a tabela
+principal; export e manutenção de retenção são operações administrativas.
 
 ```sql
 -- Janela por mês (usa pruning):

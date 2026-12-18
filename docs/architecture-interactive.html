@@ -67,16 +67,16 @@ pre{background:#070b22;border:1px solid var(--line);border-radius:12px;padding:1
       <svg class="map" viewBox="0 0 720 430" id="map">
         <defs><marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="none" stroke="#8fa0d8" stroke-width="1.4"/></marker></defs>
         <path class="edge" data-e="app-api" d="M150,90 C220,90 220,170 300,170"/>
-        <path class="edge" data-e="api-pg api-red" d="M450,170 C520,170 520,120 590,120"/>
-        <path class="edge" data-e="api-red" d="M450,190 C520,190 520,250 590,250"/>
+        <path class="edge" data-e="api-db api-queue" d="M450,170 C520,170 520,120 590,120"/>
+        <path class="edge" data-e="api-queue" d="M450,190 C520,190 520,250 590,250"/>
         <path class="edge" data-e="wk-api" d="M300,300 C380,300 380,210 375,205"/>
         <path class="edge" data-e="asaas" d="M450,170 C520,170 520,330 590,330"/>
         <path class="edge" data-e="resend" d="M450,190 C500,190 500,370 590,370"/>
         <path class="edge" data-e="admin" d="M150,250 C220,250 220,190 300,190"/>
         <g class="node" data-n="app"><rect x="30" y="60" width="130" height="60" rx="10"/><text x="42" y="84">📱 Produtos</text><text class="s" x="42" y="102">Win · Mac · Web · App</text></g>
         <g class="node" data-n="api"><rect x="300" y="150" width="150" height="64" rx="10"/><text x="312" y="175">🧩 API NestJS :3000</text><text class="s" x="312" y="193">/v1 · guards · /metrics</text></g>
-        <g class="node" data-n="pg"><rect x="585" y="90" width="115" height="60" rx="10"/><text x="595" y="114">🗄️ Postgres</text><text class="s" x="595" y="132">aurumbit · 9 schemas</text></g>
-        <g class="node" data-n="redis"><rect x="585" y="225" width="115" height="60" rx="10"/><text x="595" y="249">📮 Redis</text><text class="s" x="595" y="267">BullMQ + cache</text></g>
+        <g class="node" data-n="db"><rect x="585" y="90" width="115" height="60" rx="10"/><text x="595" y="114">🗄️ SQLite</text><text class="s" x="595" y="132">aurumbit.db · Prisma</text></g>
+        <g class="node" data-n="queue"><rect x="585" y="225" width="115" height="60" rx="10"/><text x="595" y="249">📬 Fila SQLite</text><text class="s" x="595" y="267">queue_* + cache</text></g>
         <g class="node" data-n="wk"><rect x="180" y="280" width="150" height="60" rx="10"/><text x="192" y="304">⚙️ Workers</text><text class="s" x="192" y="322">crons + DLQ</text></g>
         <g class="node" data-n="asaas"><rect x="585" y="310" width="115" height="56" rx="10"/><text x="595" y="332">💳 Asaas</text><text class="s" x="595" y="349">Sandbox-first</text></g>
         <g class="node" data-n="resend"><rect x="585" y="372" width="115" height="44" rx="10"/><text x="595" y="399">✉️ Resend</text></g>
@@ -84,7 +84,7 @@ pre{background:#070b22;border:1px solid var(--line);border-radius:12px;padding:1
       </svg>
       <div class="chips" id="layers">
         <button data-l="app-api" class="on">App→API</button>
-        <button data-l="api-pg api-red" class="on">API→Dados</button>
+        <button data-l="api-db api-queue" class="on">API→Dados</button>
         <button data-l="wk-api" class="on">Workers</button>
         <button data-l="asaas" class="on">Asaas</button>
         <button data-l="resend" class="on">Resend</button>
@@ -157,18 +157,18 @@ $$("#tabs button").forEach(b=>b.onclick=()=>{$$("#tabs button").forEach(x=>x.cla
 const INFO={
 app:{t:"📱 Produtos",d:"Windows/Mac/Web/App. Chamam <code>GET /v1/access/check</code>, heartbeat 60s, <code>GET offline-token</code>. Validação offline sem rede (assinatura + device + tv). Código: apps desktop (fora do repo)."},
 api:{t:"🧩 API NestJS :3000",d:"Monólito modular, prefixo <code>/v1</code>. Guards Jwt→Session→Mfa→Verified→Roles→CustomerScope. <code>x-correlation-id</code>, <code>Idempotency-Key</code>. Health <code>/health/live|ready</code>, <code>/metrics</code>. Código: <code>apps/api/src/modules/*</code>."},
-pg:{t:"🗄️ Postgres :5432 — banco aurumbit (9 schemas)",d:"auth, customers, products, access, licensing, billing, finance, audit, communications. 1 PrismaClient por domínio, roles por schema via PgBouncer :6432. FKs intra-schema RESTRICT + exceção única (ADR-006). Migrate por domínio. <code>deploy/init-consolidated.sql</code>."},
-redis:{t:"📮 Redis :6379",d:"BullMQ (11 queues + 4 tickers, jobId=eventId, retry 5x, DLQ) + cache leitura 60s. <b>Nunca fonte definitiva.</b>"},
-wk:{t:"⚙️ Workers",d:"Consumers + crons: evaluate 5min, recon 1h, relay 30s. Aplicam via API interna <code>x-internal-key</code>, nunca PG direto. Código: <code>apps/workers/src/queues/*</code>."},
+db:{t:"🗄️ SQLite — aurumbit.db",d:"Os 9 domínios lógicos (auth, customers, products, access, licensing, billing, finance, audit, communications) no mesmo schema Prisma, com prefixo por domínio. FKs RESTRICT + exceção única (ADR-006). Migrations em <code>prisma/sqlite/migrations</code>."},
+queue:{t:"📬 Fila SQLite",d:"queue_* (jobId=eventId, retry 5x, DLQ) + cache leitura 60s. <b>Nunca fonte definitiva.</b>"},
+wk:{t:"⚙️ Workers",d:"Consumers + crons: evaluate 5min, recon 1h, relay 30s. Aplicam via API interna <code>x-internal-key</code>, nunca no banco direto. Código: <code>apps/workers/src/queues/*</code>."},
 asaas:{t:"💳 Asaas Sandbox-first",d:"Adapter <code>libs/asaas-adapter</code>. Webhook <code>POST /v1/billing/webhooks/asaas</code> (token timing-safe, duplicate 200, ack &lt;2s). Recon hourly+daily com evento <code>recon:id:data</code>."},
 resend:{t:"✉️ Resend",d:"14 templates v1 (sem deposit/withdrawal). <code>EmailMessage event_id UNIQUE</code>, <code>idempotencyKey=eventId</code>, webhook bounce. Fila <code>comm.email.send</code>."},
 admin:{t:"🖥️ Admin Next.js :3001",d:"Shell colapsável, BFF <code>app/api/**</code> proxy-ou-mock httpOnly, middleware barra /financeiro sem <code>finance.read</code>. Páginas: dashboard, clientes, cobranças, financeiro, auditoria, filas."}};
-$$(".node").forEach(n=>n.onclick=()=>{$$(".node").forEach(x=>x.classList.remove("sel"));n.classList.add("sel");const i=INFO[n.dataset.n];$("#detail").innerHTML=`<h3>${i.t}</h3><p>${i.d}</p>`;$$(".edge").forEach(e=>e.classList.remove("hot"));$$(`.edge`).filter(e=>e.dataset.e.includes(n.dataset.n)||({app:"app-api",api:"app-api api-pg api-red wk-api asaas resend admin",pg:"api-pg",redis:"api-red",wk:"wk-api",asaas:"asaas",resend:"resend",admin:"admin"}[n.dataset.n]||"").split(" ").some(k=>e.dataset.e.includes(k))).forEach(e=>e.classList.add("hot"))});
+$$(".node").forEach(n=>n.onclick=()=>{$$(".node").forEach(x=>x.classList.remove("sel"));n.classList.add("sel");const i=INFO[n.dataset.n];$("#detail").innerHTML=`<h3>${i.t}</h3><p>${i.d}</p>`;$$(".edge").forEach(e=>e.classList.remove("hot"));$$(`.edge`).filter(e=>e.dataset.e.includes(n.dataset.n)||({app:"app-api",api:"app-api api-db api-queue wk-api asaas resend admin",db:"api-db",queue:"api-queue",wk:"wk-api",asaas:"asaas",resend:"resend",admin:"admin"}[n.dataset.n]||"").split(" ").some(k=>e.dataset.e.includes(k))).forEach(e=>e.classList.add("hot"))});
 $$("#layers button").forEach(b=>b.onclick=()=>{b.classList.toggle("on");const on=b.classList.contains("on");b.dataset.l.split(" ").forEach(l=>{$$(`.edge[data-e*="${l}"]`).forEach(e=>e.style.display=on?"":"none")})});
 // dbs
 const DBS={auth:"UserIdentity · Credential(hash-only) · Session family · Refresh(UNIQUE hash, REUSED revoga)",customers:"CustomerProfile PF/PJ XOR · Organization · Membership(last OWNER protegido) · Consent versionado",products:"Product · Version · Feature · Plan imutável (nova linha p/ preço)",access:"Contract+Item(congela preço) · Entitlement(priority 5/10/20/30) · Bonus(motivo≥10)",licensing:"License(key_hash UNIQUE, tv++) · Device(HMAC UNIQUE) · offline JWT",billing:"Invoice/Payment/Refund + WebhookReceipt UNIQUE(provider,externalId)",finance:"Category/Account · Receivable/Payable · Transaction(único muta saldo) · Snapshot",audit:"AuditEvent append-only particionado 5a · SecurityEvent",comms:"EmailMessage(event_id UNIQUE) · templates v1"};
 $("#dbs").innerHTML=Object.keys(DBS).map(k=>`<button data-k="${k}">${k}</button>`).join("");
-$$("#dbs button").forEach(b=>b.onclick=()=>{$$("#dbs button").forEach(x=>x.classList.remove("on"));b.classList.add("on");$("#dbdetail").innerHTML=`<h3>🗄️ ${b.dataset.k} (schema)</h3><p>${DBS[b.dataset.k]}</p><p class=mut small>Schema PG: <code>aurumbit.${b.dataset.k}</code> · Prisma: <code>prisma/${b.dataset.k}/schema.prisma</code></p>`});
+$$("#dbs button").forEach(b=>b.onclick=()=>{$$("#dbs button").forEach(x=>x.classList.remove("on"));b.classList.add("on");$("#dbdetail").innerHTML=`<h3>🗄️ ${b.dataset.k} (schema)</h3><p>${DBS[b.dataset.k]}</p><p class=mut small>Domínio lógico: <code>${b.dataset.k}</code> · Prisma: <code>prisma/sqlite/schema.prisma</code> (gerado de <code>prisma/${b.dataset.k}/schema.prisma</code>)</p>`});
 // fluxos
 const STXT=["Pedido criado com itens e preço congelado.","Fatura PENDING + cobrança Asaas (Sandbox).","Webhook RECEIVED→VALIDATED→APPLIED. Duplicate=200, ilegal=REJECTED.","Payment CONFIRMED (amount+paidAt casam). Outbox emitido.","Fanout: access + licensing + finance + email (jobId=eventId).","Direitos, licença, recebível e e-mail ativos. ✅"];
 let si=-1,tm=null;
@@ -186,7 +186,7 @@ const EPS=[
 ["POST","/v1/licenses","licensing","Emite (plaintext 1x)"],["POST","/v1/licenses/:id/renew","licensing","Renova sem lacuna"],["POST","/v1/licenses/:id/reveal","licensing","Revela auditado+MFA"],["POST","/v1/licenses/:id/devices/link","licensing","Vincula (409 se limite)"],["GET","/v1/licenses/:id/offline-token","licensing","JWT 7d (device active)"],
 ["POST","/v1/billing/invoices","billing","Cria fatura (Idempotency-Key)"],["POST","/v1/billing/subscriptions","billing","Cria assinatura"],["POST","/v1/billing/webhooks/asaas","billing","Webhook Asaas (duplicate 200)"],["POST","/v1/billing/payments/:id/refund","billing","Reembolsa"],
 ["GET","/v1/finance/overview","finance","Previsto/pendente/realizado"],["POST","/v1/finance/receivables/:id/mark-received","finance","Baixa (gera Transaction)"],["POST","/v1/finance/payables/:id/mark-paid","finance","Paga (gera Transaction)"],["GET","/v1/finance/projections?scope=","finance","Hit 200 / miss 202+job"],["POST","/v1/finance/projections/recompute","finance","Recomputa (manage)"],
-["POST","/webhooks/resend","comms","Bounce/sent (sempre 200)"],["GET","/health/live","health","Liveness"],["GET","/health/ready","health","PG+Redis+DLQ warn"],["GET","/v1/admin/dlq","admin","Lista DLQ (admin+MFA)"],["POST","/v1/admin/dlq/:q/replay","admin","Replay idempotente"]];
+["POST","/webhooks/resend","comms","Bounce/sent (sempre 200)"],["GET","/health/live","health","Liveness"],["GET","/health/ready","health","Banco+DLQ warn"],["GET","/v1/admin/dlq","admin","Lista DLQ (admin+MFA)"],["POST","/v1/admin/dlq/:q/replay","admin","Replay idempotente"]];
 function draw(){$("#rows").innerHTML=EPS.filter(e=>(!$("#dom").value||e[2]===$("#dom").value)&&(!$("#met").value||e[0]===$("#met").value)&&((e[1]+e[3]).toLowerCase().includes($("#q").value.toLowerCase()))).map(e=>`<tr><td><b>${e[0]}</b></td><td><code>${e[1]}</code></td><td>${e[2]}</td><td>${e[3]}</td></tr>`).join("")||`<tr><td colspan=4 class=mut>Sem match — ver .planning/ENDPOINTS-INVENTORY.md (139).</td></tr>`}
 ["q","dom","met"].forEach(id=>$("#"+id).oninput=draw);draw();
 // how

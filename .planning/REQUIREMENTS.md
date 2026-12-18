@@ -30,7 +30,7 @@
 
 ## 4. Communications + Audit + Workers
 - [ ] Outbox por domínio + Relay SKIP LOCKED + purge 30d
-- [ ] Filas BullMQ + DLQ + replay; `idempotencyKey=eventId` Resend
+- [ ] Filas duráveis (SQLite) + DLQ + replay; `idempotencyKey=eventId` Resend
 - [ ] Templates escopo real (14): verify, reset, new-device, blocked, mfa-code, org-invite, payment-confirmed/failed/overdue, subscription-cancelled, license-issued/expiring/renewed, bonus-granted. `deposit/withdrawal/order-filled` FORA — ver PROJECT §6
 - [ ] Audit append-only particionado, SecurityEvent, sem UPDATE/DELETE
 - [ ] CorrelationId propagado; Heartbeat 60s / window 5min; offline=sem atividade

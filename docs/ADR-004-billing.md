@@ -7,7 +7,7 @@
 ## Contexto
 
 Cobrança via Asaas precisa tolerar retries do provedor, entregas fora de ordem
-e divergências PG × Asaas sem duplicar licenças/e-mails nem regredir estados
+e divergências banco × Asaas sem duplicar licenças/e-mails nem regredir estados
 terminais. E-mails transacionais (Resend) têm escopo fechado (14 templates,
 `payment-confirmed` entre eles). Vigência da licença inicia na confirmação do
 pagamento.
@@ -20,11 +20,11 @@ pagamento.
 2. **Idempotência em 4 camadas** (PROJECT.md §5): `Idempotency-Key` nos POSTs;
    `UNIQUE(provider,externalId)` em Payment/Refund/WebhookReceipt
    (`ON CONFLICT DO NOTHING` → 200 duplicate); `UNIQUE(eventId)` em
-   ProcessedEvent/Outbox; `jobId = eventId` no BullMQ;
+   ProcessedEvent/Outbox; `jobId = eventId` na fila;
    `idempotencyKey = eventId` no Resend/e-mail stub.
 3. **Webhook `RECEIVED → VALIDATED → APPLIED | REJECTED | DUPLICATE`**:
    ilegal → `REJECTED` + alerta (`billing.transition_rejected`), sem
-   sobrescrever (núcleo PG: 422; mock: 200+`REJECTED` p/ não gerar retry do
+   sobrescrever (núcleo persistido: 422; mock: 200+`REJECTED` p/ não gerar retry do
    provedor). `TODO(prod)`: HMAC/allowlist antes de `RECEIVED`.
 4. **Fora de ordem não regride**: consumidor checa `version/occurredAt` e o
    estado atual; evento antigo nunca tira `CONFIRMED`/`REFUNDED` do terminal.

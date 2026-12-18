@@ -296,7 +296,7 @@ Preço imutável: só create + archive (sem update de `priceCents`).
 | Método | Path | Auth | O que faz | Idempotência |
 |---|---|---|---|---|
 | GET | `/health/live` (fora do `/v1`) | `@Public()` | Liveness (sempre 200) | sim |
-| GET | `/health/ready` (fora do `/v1`) | `@Public()` | Readiness PG+Redis (200 ou 503 + envelope) | sim |
+| GET | `/health/ready` (fora do `/v1`) | `@Public()` | Readiness banco+DLQ (200 ou 503 + envelope) | sim |
 
 ### 1.21 Audit — `@Controller('audit')` — `audit.controller.ts` (0)
 
@@ -349,14 +349,14 @@ Todas: **proxy** se `API_INTERNAL_URL` (repasse `aurum_session`), **stub** `mock
 
 ## 3. Workers — queues (`apps/workers/src/queues/*.ts`) + crons + DLQs
 
-Padrão global: `jobId = eventId` (dedupe BullMQ), retry exponencial **5x/2s**,
+Padrão global: `jobId = eventId` (dedupe da fila), retry exponencial **5x/2s**,
 envelope inválido → **DLQ direta** (poison), 404 → DLQ, 5xx/rede → retry;
 `removeOnComplete: 1000`, `removeOnFail: 5000`. Workers nunca escrevem PG direto —
 aplicam via endpoints internos da API (`x-internal-key`).
 
 | Queue | Arquivo | Produtor → Consumidor interno | DLQ | Cron / ticker |
 |---|---|---|---|---|
-| `licensing.evaluate` | `licensing.evaluate.ts` + `licensing.queues.ts` | tick → `POST /v1/access/admin/evaluate` | — (retry BullMQ; log) | **repeat 5min** (`EVALUATE_EVERY_MS`, jobId fixo `licensing-evaluate-ticker`) |
+| `licensing.evaluate` | `licensing.evaluate.ts` + `licensing.queues.ts` | tick → `POST /v1/access/admin/evaluate` | — (retry da fila; log) | **repeat 5min** (`EVALUATE_EVERY_MS`, jobId fixo `licensing-evaluate-ticker`) |
 | `licensing.sync` | `licensing.sync.ts` | outbox licensing/access (`jobId=eventId`) | `licensing.dlq` (jobId preserva eventId) | — (drenado pelo relay) |
 | `communications.send` | `main.ts` (stub) | fanout `payment-confirmed` (`jobId=eventId`, template v1) | — | — (TODO Resend `idempotencyKey=eventId`) |
 | `billing.webhook.apply` | `billing.webhook.ts` + `billing.apply.ts` (+`billing.queues.ts`) | webhook/recon (`wh:asaas:*`, `recon:<id>:<data>`) → POST interno API | `billing.dlq` | — |
