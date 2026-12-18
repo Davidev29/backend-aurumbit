@@ -2,7 +2,7 @@
   "name": "@aurum-bit/workers",
   "version": "0.1.0",
   "private": true,
-  "description": "Aurum Bit workers — boot BullMQ vazio (esqueleto T2 Fase 1, sem consumidores).",
+  "description": "Aurum Bit workers — consumidores da fila SQLite, crons e relay de outbox.",
   "license": "UNLICENSED",
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -15,7 +15,6 @@
   "dependencies": {
     "@aurum-bit/queue": "workspace:*",
     "dotenv": "^16.4.5",
-    "pg-boss": "^12.41.0",
     "pino": "^9.6.0",
     "zod": "^3.23.8"
   },

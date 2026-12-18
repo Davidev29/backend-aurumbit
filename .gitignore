@@ -20,3 +20,9 @@ Thumbs.db
 .vercel/
 *.pem
 *.key
+
+# SQLite (dev-local; migrations ficam versionadas)
+prisma/sqlite/*.db
+prisma/sqlite/*.db-journal
+prisma/sqlite/*.db-wal
+prisma/sqlite/*.db-shm

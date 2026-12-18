@@ -2,7 +2,7 @@
   "name": "@aurum-bit/api",
   "version": "0.1.0",
   "private": true,
-  "description": "Aurum Bit API — monólito modular NestJS (esqueleto T2 Fase 1, sem regra de negócio).",
+  "description": "Aurum Bit API — monólito modular NestJS (domínios, webhooks e rotas internas).",
   "license": "UNLICENSED",
   "scripts": {
     "build": "nest build",
@@ -29,7 +29,6 @@
     "multer": "^2.4.0",
     "nestjs-pino": "^4.4.0",
     "pg": "^8.12.0",
-    "pg-boss": "^12.41.0",
     "pino": "^9.6.0",
     "pino-http": "^10.2.0",
     "reflect-metadata": "^0.2.2",

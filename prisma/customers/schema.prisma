@@ -146,7 +146,7 @@ model ConsentRecord {
   @@schema("customers")
 }
 
-// Outbox para publicação assíncrona via BullMQ/Redis (worker publica, Redis nunca é fonte definitiva).
+// Outbox para publicação assíncrona (worker publica; a fila nunca é fonte definitiva).
 model OutboxEvent {
   id          String   @id @default(cuid())
   eventId     String   @unique

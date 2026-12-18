@@ -1,5 +1,5 @@
 /**
- * Driver de fila (achado N1) após a saída do Redis.
+ * Driver de fila (achado N1).
  *
  * Prova que: (1) o default agora é `postgres` (fila durável no banco);
  * (2) `memory` continua existindo para testes/dev e a degradação NUNCA é
@@ -42,26 +42,26 @@ afterEach(() => {
 });
 
 describe('queueDriver', () => {
-  it('default é postgres — fila durável no banco', () => {
-    expect(queueDriver()).toBe('postgres');
+  it('default é sqlite — fila durável no banco', () => {
+    expect(queueDriver()).toBe('sqlite');
     process.env.QUEUE_DRIVER = '   ';
-    expect(queueDriver()).toBe('postgres');
+    expect(queueDriver()).toBe('sqlite');
   });
 
-  it('aceita postgres/memory sem diferenciar caixa/espaços', () => {
+  it('aceita sqlite/memory (e o alias postgres) sem diferenciar caixa/espaços', () => {
     process.env.QUEUE_DRIVER = ' POSTGRES ';
-    expect(queueDriver()).toBe('postgres');
+    expect(queueDriver()).toBe('sqlite');
     process.env.QUEUE_DRIVER = 'Memory';
     expect(queueDriver()).toBe('memory');
   });
 
   it('valor inválido falha na hora (não vira default silencioso)', () => {
-    process.env.QUEUE_DRIVER = 'redis';
+    process.env.QUEUE_DRIVER = 'desconhecido';
     expect(() => queueDriver()).toThrow(/QUEUE_DRIVER inválido/);
   });
 
   it('lista canônica dos drivers', () => {
-    expect([...QUEUE_DRIVERS]).toEqual(['memory', 'postgres']);
+    expect([...QUEUE_DRIVERS]).toEqual(['memory', 'sqlite']);
   });
 });
 
@@ -74,7 +74,7 @@ describe('factories no driver memory (dev/test)', () => {
     expect(createFinanceAutomationQueue()).toBeInstanceOf(InMemoryFinanceAutomationQueue);
   });
 
-  it('retenção: sem repeat no BullMQ (agendamento local via RETENTION_CRON_ENABLED)', async () => {
+  it('retenção: sem repeat na fila (agendamento local via RETENTION_CRON_ENABLED)', async () => {
     const cron = new RetentionCron();
     await expect(cron.registerRepeats()).resolves.toMatchObject({
       registered: false,
@@ -92,7 +92,7 @@ describe('announceQueueDriver — degradação nunca silenciosa', () => {
     expect(error).toHaveBeenCalledTimes(1);
     const logged = String(error.mock.calls[0]?.[0] ?? '');
     expect(logged).toContain('queue.driver');
-    expect(logged).toContain('QUEUE_DRIVER=postgres');
+    expect(logged).toContain('QUEUE_DRIVER=sqlite');
   });
 
   it('memory fora de produção é log informativo (sem ERROR)', () => {
@@ -108,7 +108,7 @@ describe('announceQueueDriver — degradação nunca silenciosa', () => {
     process.env.NODE_ENV = 'production';
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
-    expect(announceQueueDriver('fila.teste')).toBe('postgres');
+    expect(announceQueueDriver('fila.teste')).toBe('sqlite');
     expect(error).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledTimes(1);
   });

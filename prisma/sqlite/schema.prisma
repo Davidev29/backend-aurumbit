@@ -1,0 +1,1394 @@
+// GERADO por tools/sqlite-schema.mjs a partir de prisma/<domínio>/schema.prisma.
+// NÃO editar à mão: rode `node tools/sqlite-schema.mjs` e depois `prisma format`.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL_SQLITE")
+}
+
+// ===== ACCESS =====
+// Fase 2 — Access base (sem LicenseDevice/offline-token → Fase 3; sem Asaas/Billing).
+// single-DB aurumbit, schema access: owner/product/plan/feature são Strings opacas resolvidas na
+// aplicação (products via catálogo, customers via identidade).
+// Entitlement é a fonte da verdade p/ check-access (REQUIREMENTS.md §2).
+// Prioridades: BONUS=5 < CONTRACT=10 < SUBSCRIPTION=20 < LICENSE=30 (maior vence).
+
+model AccessAccessGrant {
+  id        String   @id @default(cuid())
+  // Referência opaca cross-schema — origem: auth.UserIdentity.id. Sem @relation cross-schema.
+  subjectId String
+  // Referência opaca cross-schema — origem: customers.Customer.id (organização). Sem @relation cross-schema.
+  orgId     String
+  role      String // ex.: ADMIN, FINANCE (finance.read), MEMBER
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@unique([subjectId, orgId, role])
+  @@map("access_access_grants")
+}
+
+// Contrato de acesso. Congela preço no ContractItem.unitPriceCents
+// (REQUIREMENTS.md §2: "Contract congela preço").
+model AccessContract {
+  id        String    @id @default(cuid())
+  ownerType String // CUSTOMER | ORGANIZATION
+  ownerId   String // titular opaco cross-schema (customers). Sem FK cross-schema.
+  status    String    @default("DRAFT") // DRAFT | ACTIVE | SUSPENDED | CANCELLED | EXPIRED
+  startsAt  DateTime?
+  endsAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @default(now()) @updatedAt
+
+  items AccessContractItem[]
+
+  @@index([ownerType, ownerId])
+  @@index([status])
+  @@map("access_contracts")
+}
+
+model AccessContractItem {
+  id             String         @id @default(cuid())
+  contract       AccessContract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  contractId     String
+  planId         String // opaco cross-schema: products.ProductPlan.id
+  productId      String // opaco cross-schema: products.Product.id
+  unitPriceCents Int // CONGELADO na contratação; imutável (sem endpoint de update)
+  quantity       Int            @default(1)
+  status         String         @default("PENDING_PAYMENT") // PENDING_PAYMENT | ACTIVE | SUSPENDED | CANCELLED | EXPIRED
+  startsAt       DateTime?
+  endsAt         DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @default(now()) @updatedAt
+
+  @@index([contractId])
+  @@index([status])
+  @@map("access_contract_items")
+}
+
+// Fonte da verdade do check-access. UNIQUE cobre owner+product+feature+origin+
+// origin_id (REQUIREMENTS.md §2) mais ownerType p/ isolar PF vs organização.
+model AccessEntitlement {
+  id          String    @id @default(cuid())
+  ownerType   String // CUSTOMER | ORGANIZATION
+  ownerId     String // titular opaco cross-schema
+  productId   String // opaco cross-schema: products.Product.id
+  featureCode String // opaco cross-schema: products.Feature.code
+  // Fase 8: canal denormalizado da feature no momento da concessão
+  // (WEB | DESKTOP | BOTH). check-access filtra por ele; UNIQUE 6-col
+  // preservada (channel não identifica a concessão, só o gating).
+  channel     String    @default("BOTH") // WEB | DESKTOP | BOTH
+  origin      String // CONTRACT | SUBSCRIPTION | LICENSE | BONUS
+  originId    String // id da origem dentro do domínio dono
+  priority    Int // BONUS=5 | CONTRACT=10 | SUBSCRIPTION=20 | LICENSE=30
+  status      String    @default("ACTIVE") // ACTIVE | GRACE | SUSPENDED | EXPIRED | REVOKED
+  quotaValue  String?
+  startsAt    DateTime?
+  expiresAt   DateTime?
+  graceUntil  DateTime? // expires_at + 3d (PROJECT.md §1); janela degradada
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @default(now()) @updatedAt
+
+  @@unique([ownerType, ownerId, productId, featureCode, origin, originId])
+  @@index([ownerId, status])
+  @@index([status, expiresAt])
+  // Fase 9 (ADR-006 §8): caminho quente check-access; map = nome do índice
+  // criado na migration 0003 (zero-drift no migrate diff).
+  @@index([ownerId, productId, featureCode], map: "access_idx_entitlements_lookup")
+  @@map("access_entitlements")
+}
+
+// Cortesia. reason >= 10 chars (validado na API). ends_at null = vitalícia
+// (ainda assim revogável → status REVOKED).
+model AccessBonusGrant {
+  id          String    @id @default(cuid())
+  ownerType   String
+  ownerId     String
+  productId   String? // null = todos os produtos
+  featureCode String? // null = todas as features
+  reason      String
+  endsAt      DateTime? // null = vitalícia
+  status      String    @default("ACTIVE") // ACTIVE | REVOKED | EXPIRED
+  grantedBy   String // actor opaco (admin subjectId)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @default(now()) @updatedAt
+
+  @@index([ownerId, status])
+  @@map("access_bonus_grants")
+}
+
+// Trilha de ajustes manuais (suspend/revoke/cancel...). reason >= 10 chars.
+model AccessAccessAdjustment {
+  id         String   @id @default(cuid())
+  actor      String // quem executou (admin subjectId)
+  action     String // ex.: entitlement.suspend, bonus.revoke, contract.cancel
+  targetType String? // ENTITLEMENT | BONUS | CONTRACT
+  targetId   String?
+  reason     String
+  createdAt  DateTime @default(now())
+
+  @@index([targetType, targetId])
+  @@map("access_access_adjustments")
+}
+
+model AccessOutboxEvent {
+  id          String   @id @default(cuid())
+  eventId     String   @unique
+  aggregate   String
+  aggregateId String
+  type        String
+  payload     Json
+  occurredAt  DateTime @default(now())
+  published   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@map("access_outbox_events")
+}
+
+// ===== AUDIT =====
+// Append-only: a aplicação nunca faz update/delete neste modelo.
+// Retenção e purge documentados em LGPD.md. Trilha p/ license.reveal, finance.read, etc.
+model AuditAuditEvent {
+  id        String   @id @default(cuid())
+  // Referência opaca cross-schema — origem: auth.UserIdentity.id (ator). Sem @relation cross-schema.
+  actorId   String?
+  action    String // ex.: license.reveal, finance.grant
+  entity    String
+  // Referência opaca cross-schema — origem: DB do domínio da entidade. Sem @relation cross-schema.
+  entityId  String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  // E6 (Fase 9): a PK REAL no banco é composta ("createdAt", id) — exigência
+  // do particionamento declarativo por RANGE ("createdAt"). O Prisma mantém
+  // `id` como @id lógico (cuid app-side); NUNCA mapear @@id composto aqui
+  // (mudaria a API do client). Retenção: NUNCA via DELETE — lifecycle por
+  // DETACH de partição (docs/RUNBOOKS/audit.md).
+  @@map("audit_audit_events")
+}
+
+// E6 (Fase 9): trilha de segurança particionada (audit.security_events).
+// Tipos fechados (CHECK no DDL): LOGIN_FAILED, MFA_FAILED, TOKEN_ROTATED,
+// DEVICE_BLOCKED, CLONE_SUSPECT, KEY_REVEALED. Append-only: a app usa o
+// papel app_audit_append (só INSERT+SELECT); UPDATE/DELETE → 42501.
+// Escrita via helper apps/api/src/modules/audit/security-events.ts
+// (só INSERT, metadata por allowlist sem PII).
+model AuditSecurityEvent {
+  id        String   @id @default(cuid())
+  // Vocabulário fechado CHECK-side: LOGIN_FAILED | MFA_FAILED | TOKEN_ROTATED
+  // | DEVICE_BLOCKED | CLONE_SUSPECT | KEY_REVEALED.
+  type      String
+  // Referências opacas cross-schema (ator/entidade). Sem @relation cross-schema.
+  actorId   String?
+  entity    String?
+  entityId  String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  @@index([type, createdAt])
+  @@map("audit_security_events")
+}
+
+// ===== AUTH =====
+// Fase 2 — Auth (sem negócio de licenças/pagamentos). single-DB aurumbit, schema auth.
+// single-DB aurumbit, schema auth: todas as referências abaixo são intra-schema (auth).
+// Referências a outros domínios (ex. customers) são IDs opacos String, sem @relation cross-schema.
+
+model AuthUserIdentity {
+  id                String    @id @default(cuid())
+  email_norm        String    @unique // normalizado: trim + lowercase (busca/anti-enumeração)
+  email_display     String // como digitado (trim), p/ exibição
+  status            String    @default("PENDING_VERIFICATION") // PENDING_VERIFICATION | ACTIVE | LOCKED | DELETED
+  email_verified_at DateTime?
+  failed_attempts   Int       @default(0)
+  locked_until      DateTime?
+  mfa_enabled       Boolean   @default(false)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @default(now()) @updatedAt
+
+  credential         AuthCredential?
+  sessions           AuthAuthSession[]
+  consents           AuthConsentGrant[]
+  verificationTokens AuthEmailVerificationToken[]
+
+  @@map("auth_user_identities")
+}
+
+model AuthCredential {
+  id                  String           @id @default(cuid())
+  identity            AuthUserIdentity @relation(fields: [identity_id], references: [id], onDelete: Cascade)
+  identity_id         String           @unique
+  password_hash       String // Argon2id PHC ($argon2id$...); fallback scrypt ($scrypt$...) se lib ausente
+  recovery_hash       String?          @unique // SHA256 hex do token opaco de reset; hash-only, single-use, 60min
+  recovery_expires_at DateTime?
+  recovery_used_at    DateTime?
+  mfa_secret_enc      String? // segredo TOTP cifrado AES-256-GCM (TODO KMS); revelado só no enroll
+  mfa_verified_at     DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @default(now()) @updatedAt
+
+  @@map("auth_credentials")
+}
+
+model AuthAuthSession {
+  id             String           @id @default(cuid())
+  identity       AuthUserIdentity @relation(fields: [identity_id], references: [id], onDelete: Cascade)
+  identity_id    String
+  family_id      String // família p/ reuso: reuse de refresh revoga a família inteira
+  device_label   String?
+  status         String           @default("ACTIVE") // ACTIVE | REVOKED | EXPIRED
+  revoked_reason String? // USER_LOGOUT | REUSE_DETECTED | PASSWORD_CHANGED | ADMIN_REVOKE | SESSION_REVOKE
+  expires_at     DateTime // absoluta (30d do login)
+  last_seen_at   DateTime         @default(now())
+  createdAt      DateTime         @default(now())
+
+  tokens AuthRefreshToken[]
+
+  @@index([identity_id, status])
+  @@index([family_id])
+  @@map("auth_auth_sessions")
+}
+
+model AuthRefreshToken {
+  id          String          @id @default(cuid())
+  session     AuthAuthSession @relation(fields: [session_id], references: [id], onDelete: Cascade)
+  session_id  String
+  family_id   String
+  token_hash  String          @unique // SHA256 hex do token opaco 256-bit; nunca plaintext
+  parent_hash String? // hash do token anterior (cadeia de rotação p/ forense)
+  status      String          @default("ACTIVE") // ACTIVE | ROTATED | REVOKED | REUSED
+  expires_at  DateTime
+  rotated_at  DateTime?
+  createdAt   DateTime        @default(now())
+
+  @@index([family_id, status])
+  @@map("auth_refresh_tokens")
+}
+
+// Token opaco de verificação de e-mail (24h, hash-only, single-use).
+model AuthEmailVerificationToken {
+  id          String           @id @default(cuid())
+  identity    AuthUserIdentity @relation(fields: [identity_id], references: [id], onDelete: Cascade)
+  identity_id String
+  token_hash  String           @unique // SHA256 hex; raw só no outbox p/ template verify-email
+  expires_at  DateTime
+  consumed_at DateTime?
+  createdAt   DateTime         @default(now())
+
+  @@index([identity_id])
+  @@map("auth_email_verification_tokens")
+}
+
+// Consents versionados do registro (TERMS + PRIVACY obrigatórios).
+model AuthConsentGrant {
+  id          String           @id @default(cuid())
+  identity    AuthUserIdentity @relation(fields: [identity_id], references: [id], onDelete: Cascade)
+  identity_id String
+  type        String // TERMS | PRIVACY
+  version     String // ex.: "2026-10-10.v1"
+  accepted_at DateTime         @default(now())
+
+  @@unique([identity_id, type, version])
+  @@map("auth_consent_grants")
+}
+
+// Outbox para publicação assíncrona (worker publica; a fila nunca é fonte definitiva).
+model AuthOutboxEvent {
+  id          String   @id @default(cuid())
+  eventId     String   @unique
+  aggregate   String
+  aggregateId String
+  type        String
+  payload     Json
+  occurredAt  DateTime @default(now())
+  published   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@map("auth_outbox_events")
+}
+
+// ===== BILLING =====
+// Fase 4 — Billing core (PROJECT.md §5, REQUIREMENTS.md §3).
+// single-DB aurumbit, schema billing. IDs de outros domínios
+// (customers.Customer.id, products.Plan.id, access.ContractItem.id)
+// viajam como strings opacas. FKs intra-DB: Payment -> Invoice,
+// Refund -> Payment, Subscription -> Customer, Invoice -> Customer,
+// Invoice -> Subscription (Fase 9, ADR-006 §6, todas RESTRICT).
+// Idempotência: UNIQUE(provider, externalId) em Payment/WebhookReceipt,
+// UNIQUE(idempotencyKey) em Subscription/Payment/Refund (+ Invoice
+// opcional), UNIQUE(number/orderId) em Invoice.
+
+// Espelho do titular (origem: customers.Customer.id). O customers é a
+// fonte; aqui só id + asaasCustomerId p/ cobrança.
+model BillingCustomer {
+  id              String   @id @default(cuid())
+  userId          String   @unique // opaco cross-schema: customers.Customer.id
+  asaasCustomerId String?  @unique
+  name            String?
+  email           String?
+  cpfCnpj         String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @default(now()) @updatedAt
+
+  subscriptions BillingSubscription[]
+  invoices      BillingInvoice[]
+
+  @@map("billing_customers")
+}
+
+// DRAFT → ACTIVE → PAST_DUE ↔ ... → CANCELLED | EXPIRED.
+// Transições validadas por assertTransition (billing-transitions.ts);
+// ilegal → 422 + alerta, sem sobrescrever.
+model BillingSubscription {
+  id                  String           @id @default(cuid())
+  customerId          String // FK intra-schema -> Customer.id (Fase 9, RESTRICT)
+  customer            BillingCustomer  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  invoices            BillingInvoice[]
+  asaasSubscriptionId String?          @unique
+  status              String           @default("DRAFT") // DRAFT | ACTIVE | PAST_DUE | SUSPENDED | CANCELLED | EXPIRED
+  planRef             String? // opaco cross-schema: products.Plan.id
+  // Fase 8: intervalo comercial validado (MONTH | YEAR | ONE_TIME).
+  // Espelha products.ProductPlan.billingInterval (fonte); sem FK cross-schema.
+  billingInterval     String? // MONTH | YEAR | ONE_TIME
+  idempotencyKey      String           @unique
+  currentPeriodStart  DateTime?
+  currentPeriodEnd    DateTime?
+  canceledAt          DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @default(now()) @updatedAt
+
+  @@index([customerId])
+  @@index([status])
+  @@map("billing_subscriptions")
+}
+
+// number INV-AAAA-NNNNNN UNIQUE. orderId UNIQUE NULL = idempotência
+// natural de criação via pedido. Valores em centavos.
+model BillingInvoice {
+  id              String               @id @default(cuid())
+  number          String               @unique // INV-AAAA-NNNNNN
+  customerId      String // FK intra-schema -> Customer.id (Fase 9, RESTRICT)
+  customer        BillingCustomer      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  subscriptionId  String? // FK intra-schema -> Subscription.id (Fase 9, RESTRICT)
+  subscription    BillingSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  orderId         String?              @unique // opaco cross-schema (origem do pedido)
+  asaasInvoiceId  String?              @unique
+  status          String               @default("DRAFT") // DRAFT | PENDING | PAID | OVERDUE | CANCELLED | REFUNDED
+  // Fase 8: intervalo comercial validado (MONTH | YEAR | ONE_TIME).
+  billingInterval String? // MONTH | YEAR | ONE_TIME
+  // Fase 8: refs comerciais opacas do pedido (origem: products).
+  // Permitem ao worker montar issue-from-payment sem ler outro domínio.
+  productId       String? // opaco cross-schema: products.Product.id
+  planRef         String? // opaco cross-schema: products.ProductPlan.id
+  promotionId     String? // opaco cross-schema: licensing.Promotion.id (promo de desconto)
+  amountCents     Int
+  discountCents   Int                  @default(0)
+  fineCents       Int                  @default(0)
+  interestCents   Int                  @default(0)
+  dueDate         DateTime
+  paidAt          DateTime?
+  idempotencyKey  String?              @unique
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @default(now()) @updatedAt
+
+  payments BillingPayment[]
+
+  @@index([customerId])
+  @@index([status])
+  @@map("billing_invoices")
+}
+
+// Stub Fase 1 preservado (provider/externalId/customerId/amountCents/
+// status/createdAt/updatedAt + UNIQUE(provider, externalId)).
+// Fase 4 (aditivo): FK intra-DB invoice, method, idempotencyKey UNIQUE,
+// paidAt + version/occurredAt p/ fora-de-ordem (evento antigo nunca
+// regride terminal CONFIRMED/REFUNDED — PROJECT.md §5).
+model BillingPayment {
+  id             String          @id @default(cuid())
+  provider       String // ex.: ASAAS
+  externalId     String
+  // Referência opaca cross-schema — origem: customers.Customer.id. Sem @relation cross-schema.
+  customerId     String
+  invoice        BillingInvoice? @relation(fields: [invoiceId], references: [id])
+  invoiceId      String?
+  amountCents    Int
+  method         String? // PIX | BOLETO | CREDIT_CARD
+  status         String          @default("PENDING") // PENDING | PROCESSING | AWAITING | CONFIRMED | FAILED | EXPIRED | REFUNDED | CHARGEBACK
+  idempotencyKey String          @unique
+  paidAt         DateTime?
+  version        Int             @default(1)
+  occurredAt     DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @default(now()) @updatedAt
+
+  refunds BillingRefund[]
+
+  @@unique([provider, externalId])
+  @@index([invoiceId])
+  @@index([status])
+  @@map("billing_payments")
+}
+
+// REQUESTED → PROCESSING → COMPLETED | FAILED (FAILED retry → REQUESTED).
+model BillingRefund {
+  id             String         @id @default(cuid())
+  payment        BillingPayment @relation(fields: [paymentId], references: [id])
+  paymentId      String
+  provider       String         @default("ASAAS")
+  externalId     String?
+  amountCents    Int
+  status         String         @default("REQUESTED") // REQUESTED | PROCESSING | COMPLETED | FAILED
+  idempotencyKey String         @unique
+  reason         String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @default(now()) @updatedAt
+
+  @@unique([provider, externalId])
+  @@index([paymentId])
+  @@map("billing_refunds")
+}
+
+// Stub Fase 1 preservado (provider/externalId/status/payload/createdAt
+// + UNIQUE(provider, externalId)). Fase 4 (aditivo): type, signature e
+// updatedAt p/ pipeline RECEIVED → VALIDATED → APPLIED | REJECTED |
+// DUPLICATE (PROJECT.md §5). Dono do controller de webhook: outro
+// workstream — aqui só o modelo + transição.
+model BillingWebhookReceipt {
+  id         String   @id @default(cuid())
+  provider   String
+  externalId String
+  type       String? // ex.: PAYMENT_CONFIRMED, PAYMENT_FAILED...
+  status     String   @default("RECEIVED") // RECEIVED → VALIDATED → APPLIED | REJECTED | DUPLICATE
+  payload    Json?
+  signature  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  @@unique([provider, externalId])
+  @@index([status])
+  @@map("billing_webhook_receipts")
+}
+
+model BillingOutboxEvent {
+  id          String   @id @default(cuid())
+  eventId     String   @unique
+  aggregate   String
+  aggregateId String
+  type        String
+  payload     Json
+  occurredAt  DateTime @default(now())
+  published   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@map("billing_outbox_events")
+}
+
+// ===== COMMUNICATIONS =====
+// Fase 4 — Resend + templates reais (PROJECT.md §§5-6, REQUIREMENTS.md §4).
+// - Idempotência: `eventId` UNIQUE global (= jobId da fila = Resend
+//   idempotencyKey). `INSERT ... ON CONFLICT ("eventId") DO NOTHING` →
+//   replay nunca duplica envio (segunda camada: Resend idempotencyKey).
+// - LGPD: e-mail cru NUNCA persiste (só transita fila→Resend em memória).
+//   Guarda `recipientHash` (SHA256 do normalizado, p/ busca) + `recipientMasked`
+//   (`d***@dominio`, p/ suporte). Vars de template sensíveis (code/token)
+//   são redigidas antes de persistir (`variables`); o render usa as vars
+//   do job em memória. Retenção vars 90d (REQUIREMENTS §4).
+enum EmailStatus {
+  QUEUED
+  SENDING
+  SENT
+  FAILED
+  BOUNCED
+  COMPLAINED
+}
+
+model CommunicationsEmailMessage {
+  id              String      @id @default(cuid())
+  eventId         String      @unique
+  correlationId   String?
+  recipientHash   String
+  recipientMasked String
+  template        String
+  templateVersion String      @default("v1")
+  resendId        String?     @unique
+  status          EmailStatus @default(QUEUED)
+  variables       Json?
+  attempts        Int         @default(0)
+  lastError       String?
+  sentAt          DateTime?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @default(now()) @updatedAt
+
+  @@index([status])
+  @@index([recipientHash])
+  @@index([template, templateVersion])
+  @@map("communications_email_messages")
+}
+
+model CommunicationsEmailTemplate {
+  id        String   @id @default(cuid())
+  name      String
+  version   String   @default("v1")
+  subject   String
+  body      String
+  variables Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@unique([name, version])
+  @@map("communications_email_templates")
+}
+
+// Dedupe de webhooks Resend (PROJECT.md §5: UNIQUE por evento → 200 duplicate).
+// `externalId` = id do evento no Resend; `emailId` = email_id alvo.
+model CommunicationsWebhookReceipt {
+  id         String   @id @default(cuid())
+  provider   String   @default("resend")
+  externalId String   @unique
+  emailId    String?
+  type       String
+  createdAt  DateTime @default(now())
+
+  @@map("communications_webhook_receipts")
+}
+
+// Ponte de atendimento em tempo real (portal ↔ admin).
+// - `guestToken` autentica o visitante sem login (header `x-chat-token` / `?token=` no SSE).
+// - LGPD: só nome + e-mail do visitante; corpo da mensagem é funcional do suporte.
+//   Retenção 90d (mesma do domínio communications).
+enum ChatConversationStatus {
+  OPEN
+  PENDING
+  ACTIVE
+  CLOSED
+}
+
+enum ChatSender {
+  VISITOR
+  AGENT
+  SYSTEM
+}
+
+enum ChatMessageStatus {
+  SENT
+  DELIVERED
+  READ
+}
+
+model CommunicationsChatConversation {
+  id            String                      @id
+  guestToken    String                      @unique
+  visitorName   String
+  visitorEmail  String?
+  origin        String                      @default("landpage")
+  triage        Json?
+  status        ChatConversationStatus      @default(OPEN)
+  assignee      String?
+  customerId    String?
+  lastMessageAt DateTime                    @default(now())
+  createdAt     DateTime                    @default(now())
+  updatedAt     DateTime                    @default(now()) @updatedAt
+  // Lixeira auditável (tela de arquivados): `null` = na fila ativa.
+  archivedAt    DateTime?
+  messages      CommunicationsChatMessage[]
+
+  @@index([status])
+  @@index([lastMessageAt])
+  @@index([archivedAt])
+  @@map("communications_chat_conversations")
+}
+
+model CommunicationsChatMessage {
+  id             String                         @id
+  conversationId String
+  conversation   CommunicationsChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender         ChatSender
+  authorName     String
+  body           String
+  status         ChatMessageStatus              @default(SENT)
+  createdAt      DateTime                       @default(now())
+
+  @@index([conversationId, createdAt])
+  @@map("communications_chat_messages")
+}
+
+// ===== CUSTOMERS =====
+// Titular: PF global (identity) + Organização PJ opcional via OrganizationMembership
+// (OWNER/ADMIN/FINANCE/MEMBER). single-DB aurumbit, schema customers: identityId é referência opaca a
+// auth.UserIdentity.id; organizationId é FK local p/ Organization.
+
+enum CustomerKind {
+  PF
+  PJ
+}
+
+enum CustomerStatus {
+  PROSPECT
+  PENDING_PAYMENT
+  ACTIVE
+  SUSPENDED
+  CANCELLED
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+  CANCELLED
+}
+
+enum MembershipRole {
+  OWNER
+  ADMIN
+  FINANCE
+  MEMBER
+}
+
+enum MembershipStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+  REMOVED
+}
+
+enum ConsentPurpose {
+  TERMS
+  PRIVACY
+  MARKETING
+}
+
+enum ConsentStatus {
+  GRANTED
+  WITHDRAWN
+}
+
+model CustomersCustomerProfile {
+  id             String                 @id @default(cuid())
+  kind           CustomerKind           @default(PF)
+  // XOR PF/PJ (aplicado na camada de aplicação + CHECK na migração SQL, ver comentário abaixo):
+  //   PF => identityId NOT NULL AND organizationId NULL
+  //   PJ => identityId NULL AND organizationId NOT NULL
+  // CHECK não pode ser expresso em Prisma schema; a migração deve conter:
+  //   CHECK ((kind='PF' AND identity_id IS NOT NULL AND organization_id IS NULL)
+  //       OR (kind='PJ' AND identity_id IS NULL AND organization_id IS NOT NULL))
+  // Fase 9 (exceção única ADR-006 §6): FK SQL customer_profiles.identity_id
+  // → auth.user_identities(id), ON DELETE RESTRICT (migration 0002). Prisma
+  // permanece opaco aqui (sem @relation cross-schema) de propósito.
+  identityId     String?                @unique @map("identity_id")
+  organizationId String?                @unique @map("organization_id")
+  organization   CustomersOrganization? @relation(fields: [organizationId], references: [id])
+  status         CustomerStatus         @default(PROSPECT)
+  name           String                 @default("")
+  // E-mail normalizado (NFKC + lowercase) na aplicação antes de persistir.
+  email          String                 @default("")
+  // Vigência da licença: inicia na confirmação do pagamento (Fase 4 ativa via PaymentConfirmed).
+  vigenciaInicio DateTime?              @map("vigencia_inicio")
+  vigenciaFim    DateTime?              @map("vigencia_fim")
+  createdAt      DateTime               @default(now()) @map("created_at")
+  updatedAt      DateTime               @default(now()) @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@map("customers_customer_profiles")
+}
+
+model CustomersOrganization {
+  id          String             @id @default(cuid())
+  // CNPJ: nunca plaintext. Guarda hash SHA256 + last4 p/ suporte.
+  cnpjHash    String             @unique @map("cnpj_hash")
+  cnpjLast4   String             @map("cnpj_last4")
+  razaoSocial String             @map("razao_social")
+  status      OrganizationStatus @default(ACTIVE)
+  createdAt   DateTime           @default(now()) @map("created_at")
+  updatedAt   DateTime           @default(now()) @updatedAt @map("updated_at")
+
+  profiles    CustomersCustomerProfile[]
+  memberships CustomersOrganizationMembership[]
+
+  @@map("customers_organizations")
+}
+
+model CustomersOrganizationMembership {
+  id             String                @id @default(cuid())
+  organization   CustomersOrganization @relation(fields: [organizationId], references: [id])
+  organizationId String                @map("organization_id")
+  // Referência opaca cross-schema — origem: auth.UserIdentity.id. Sem @relation cross-schema.
+  identityId     String                @map("identity_id")
+  role           MembershipRole        @default(MEMBER)
+  status         MembershipStatus      @default(INVITED)
+  createdAt      DateTime              @default(now()) @map("created_at")
+  updatedAt      DateTime              @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([organizationId, identityId])
+  @@index([identityId])
+  @@map("customers_organization_memberships")
+}
+
+model CustomersConsentRecord {
+  id         String         @id @default(cuid())
+  // Referência opaca cross-schema — origem: auth.UserIdentity.id.
+  identityId String         @map("identity_id")
+  purpose    ConsentPurpose
+  version    String
+  status     ConsentStatus
+  policyHash String         @map("policy_hash")
+  createdAt  DateTime       @default(now()) @map("created_at")
+  updatedAt  DateTime       @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([identityId, purpose, version])
+  @@index([identityId])
+  @@map("customers_consent_records")
+}
+
+// Outbox para publicação assíncrona (worker publica; a fila nunca é fonte definitiva).
+model CustomersOutboxEvent {
+  id          String   @id @default(cuid())
+  eventId     String   @unique
+  aggregate   String
+  aggregateId String
+  type        String
+  payload     Json
+  occurredAt  DateTime @default(now())
+  published   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@map("customers_outbox_events")
+}
+
+// ===== FINANCE =====
+// Fase 5 — Finance core + Sync billing→finance + Projections (merge).
+// single-DB aurumbit, schema finance. Referências cross-schema
+// (customers.Customer.id, billing.*) viajam como strings opacas.
+// ATENÇÃO — tabelas compartilhadas por 3 superfícies (colunas = UNIÃO):
+// - `receivables`/`payables`: Sync (espelho billing: customerId/invoiceId/
+//   refundId/paymentExternalId/provider/externalId/version/occurredAt/paidAt)
+//   + Core (multi-org: orgId/sourceType/sourceId/categoryId/dueDate/
+//   receivedAt/accountId). Status cobrem PREVISTO/PENDENTE/RECEBIDO/
+//   INADIMPLENTE/CANCELADO (recebível) e PREVISTO/PENDENTE/PAGO/CANCELADO
+//   (pagável); cada service valida seu subconjunto via assertTransition.
+// - `finance_transactions`: Sync (eventId UNIQUE p/ replay) + Core
+//   (orgId/accountId/categoryId/idempotencyKey UNIQUE + UNIQUE
+//   (provider, externalId)). accountId/categoryId OPCIONAIS: o sync legado
+//   lança sem conta/categoria; a baixa core sempre informa.
+// - `projection_snapshots`: Sync usa colunas camelCase + marcador único por
+//   namespace (namespaces `global | org:<id>`; arbitrado pela PK `id` com id
+//   determinístico por namespace — ver `projectionMarkerIdOf` em
+//   sync.service.ts) + Projections-store usa snake_case (`ref_date`,
+//   `premises_hash`, ..., `id` determinística) + Core exige
+//   UNIQUE(org, scope, refDate, premisesHash).
+//   `scope` NÃO é @unique: o core guarda UM snapshot por período, logo o
+//   mesmo scope aparece em vários refDate. O UNIQUE global de `scope`
+//   (0001_baseline) vivia até 20261017000000 e quebrava o 2º período do
+//   mesmo scope com PG 23505 → HTTP 500 no GET de projeção.
+//   `refDate` é String (o store grava TEXT, ex. `2026-10`); o compute é
+//   dono do formato. Convivência documentada; DDL canônico futuro =
+//   migration do orquestrador (o store ainda faz ensure() próprio).
+// Idempotência (PROJECT.md §5): UNIQUE(provider, externalId) em
+// Receivable/Payable/FinancialTransaction, UNIQUE(eventId) em
+// FinanceProcessedEvent/FinancialTransaction, UNIQUE(idempotencyKey) em
+// FinancialTransaction, UNIQUE(sourceType, sourceId) em Receivable/Payable
+// (condicional "quando INVOICE" no service core: MANUAL sem sourceId recebe
+// `manual:<uuid>`; no PG, NULL não colide).
+// REGRA DE OURO (core): `FinancialAccount.balanceCents` SÓ é mutado pelo
+// caminho de baixa (mark-received/mark-paid via FinancialTransaction,
+// mesma txn). O sync NÃO toca em balanceCents (efeito via Transaction).
+
+// Stub Fase 1 — sem acesso implícito (finance.read é concessão explícita, ver PROJECT.md §3).
+model FinanceLedgerEntry {
+  id          String   @id @default(cuid())
+  // Referência opaca cross-schema — origem: customers.Customer.id (organização). Sem @relation cross-schema.
+  orgId       String
+  amountCents Int
+  currency    String   @default("BRL")
+  kind        String // CREDIT | DEBIT
+  createdAt   DateTime @default(now())
+
+  @@map("finance_ledger_entries")
+}
+
+model FinancePayoutRequest {
+  id          String   @id @default(cuid())
+  // Referência opaca cross-schema — origem: customers.Customer.id (organização). Sem @relation cross-schema.
+  orgId       String
+  amountCents Int
+  status      String   @default("PENDING")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+
+  @@map("finance_payout_requests")
+}
+
+// Recebível: espelho billing (sync) + conta a receber multi-org (core).
+model FinanceReceivable {
+  id             String                        @id @default(cuid())
+  orgId          String? // core: customers.Customer.id opaco (sync legado escreve sem org)
+  // Sync — referências opacas cross-schema (billing.*). Sem @relation cross-schema.
+  customerId     String?
+  invoiceId      String?
+  provider       String                        @default("ASAAS")
+  externalId     String?
+  // Core — origem própria.
+  sourceType     String? // INVOICE | MANUAL
+  sourceId       String? // INVOICE → billing.Invoice.id; MANUAL → `manual:<uuid>`
+  category       FinanceFinancialCategory?     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  categoryId     String?
+  account        FinanceFinancialAccount?      @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  transactions   FinanceFinancialTransaction[]
+  automationJobs FinanceFinanceAutomationJob[]
+  amountCents    Int
+  // Core: PREVISTO | PENDENTE | RECEBIDO | CANCELADO | INADIMPLENTE.
+  // Sync: PENDENTE | RECEBIDO | INADIMPLENTE.
+  status         String                        @default("PREVISTO")
+  version        Int                           @default(1)
+  occurredAt     DateTime?
+  dueDate        DateTime?
+  paidAt         DateTime? // sync: quitação no provider
+  receivedAt     DateTime? // core: data da baixa
+  accountId      String? // core: conta da baixa (FK intra-schema -> FinancialAccount.id, Fase 9, RESTRICT)
+  createdAt      DateTime                      @default(now())
+  updatedAt      DateTime                      @default(now()) @updatedAt
+
+  @@unique([provider, externalId])
+  @@unique([sourceType, sourceId])
+  @@index([customerId])
+  @@index([orgId])
+  @@index([status])
+  @@index([orgId, status])
+  @@index([orgId, dueDate])
+  @@map("finance_receivables")
+}
+
+// Pagável: reembolso espelhado (sync) + conta a pagar multi-org (core).
+model FinancePayable {
+  id                String                        @id @default(cuid())
+  orgId             String? // core: customers.Customer.id opaco (sync legado escreve sem org)
+  // Sync — referências opacas cross-schema (billing.*). Sem @relation cross-schema.
+  refundId          String?
+  paymentExternalId String?
+  provider          String                        @default("ASAAS")
+  externalId        String?
+  // Core — origem própria.
+  sourceType        String? // REFUND | MANUAL | SUPPLIER
+  sourceId          String?
+  category          FinanceFinancialCategory?     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  categoryId        String?
+  account           FinanceFinancialAccount?      @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  transactions      FinanceFinancialTransaction[]
+  automationJobs    FinanceFinanceAutomationJob[]
+  amountCents       Int
+  // Core: PREVISTO | PENDENTE | PAGO | CANCELADO. Sync: PENDENTE | PAGO.
+  status            String                        @default("PREVISTO")
+  version           Int                           @default(1)
+  occurredAt        DateTime?
+  dueDate           DateTime?
+  paidAt            DateTime?
+  accountId         String? // core: conta da baixa (FK intra-schema -> FinancialAccount.id, Fase 9, RESTRICT)
+  createdAt         DateTime                      @default(now())
+  updatedAt         DateTime                      @default(now()) @updatedAt
+
+  @@unique([provider, externalId])
+  @@unique([sourceType, sourceId])
+  @@index([orgId])
+  @@index([status])
+  @@index([orgId, dueDate])
+  @@map("finance_payables")
+}
+
+// Movimento realizado (sync: 1 linha por efeito econômico; core: extrato +
+// ÚNICO mutador de FinancialAccount.balanceCents via baixa).
+model FinanceFinancialTransaction {
+  id             String                    @id @default(cuid())
+  orgId          String? // core: customers.Customer.id opaco (sync legado escreve sem org)
+  account        FinanceFinancialAccount?  @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  accountId      String? // core: obrigatório na baixa; sync não informa
+  category       FinanceFinancialCategory? @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  categoryId     String? // core: obrigatório na baixa; sync não informa
+  kind           String // INCOME | EXPENSE
+  amountCents    Int
+  provider       String                    @default("ASAAS") // sync: ASAAS; core: ASAAS | MANUAL
+  externalId     String?
+  eventId        String?                   @unique // sync: replay por evento (PROJECT.md §5)
+  idempotencyKey String?                   @unique // core: replay por chave
+  // FKs intra-schema (Fase 9, RESTRICT) — sync legado grava NULL aqui.
+  receivable     FinanceReceivable?        @relation(fields: [receivableId], references: [id], onDelete: Restrict)
+  receivableId   String?
+  payable        FinancePayable?           @relation(fields: [payableId], references: [id], onDelete: Restrict)
+  payableId      String?
+  occurredAt     DateTime?
+  createdAt      DateTime                  @default(now())
+  updatedAt      DateTime?                 @default(now()) @updatedAt
+
+  @@unique([provider, externalId])
+  @@index([kind])
+  @@index([orgId, occurredAt])
+  @@index([accountId])
+  @@index([receivableId])
+  @@index([payableId])
+  @@map("finance_finance_transactions")
+}
+
+// Idempotência do consumidor sync (PROJECT.md §5). UNIQUE(eventId): o efeito
+// e este registro nascem na MESMA transação (ON CONFLICT DO NOTHING).
+model FinanceFinanceProcessedEvent {
+  id         String    @id @default(cuid())
+  eventId    String    @unique
+  type       String
+  occurredAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@map("finance_finance_processed_events")
+}
+
+// Outbox do sync (contrato do relay: `outbox_events`, claim SKIP LOCKED,
+// jobId=eventId). Tipos: FinanceTransactionPosted, ReceivableOverdue,
+// ProjectionRecomputed.
+model FinanceFinanceOutboxEvent {
+  id          String   @id @default(cuid())
+  eventId     String   @unique
+  aggregate   String
+  aggregateId String
+  type        String
+  payload     Json
+  occurredAt  DateTime @default(now())
+  published   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@map("finance_outbox_events")
+}
+
+// Snapshot de projeção (persistência compartilhada; o compute é dono do
+// formato/conteúdo — core NÃO implementa cálculo).
+//
+// `scope` NÃO é único (migration 20261017000000): o core precisa de UM
+// snapshot por PERÍODO — a chave é `@@unique([scope, refDate, premisesHash])`,
+// então o mesmo scope (monthly|quarterly|annual) aparece em vários refDate.
+// `@unique` em `scope` (0001_baseline) existia só para o `ON CONFLICT (scope)`
+// do marcador do sync (namespace `global | org:<id>`, 1 linha por namespace);
+// o sync agora arbitra pela PK `id` com id determinístico por namespace.
+// `@@unique([orgId, scope, refDate, premisesHash])` é o contrato core
+// (mesmas premissas no mesmo período → mesmo snapshot, idempotente).
+model FinanceProjectionSnapshot {
+  id            String    @id @default(cuid())
+  orgId         String? // core: customers.Customer.id opaco
+  scope         String // sync: ex. global | org:<id>; core/store: monthly|quarterly|annual (namespaces distintos por workstream) — NÃO único
+  valid         Boolean   @default(true) // sync: invalidação sem recálculo
+  computedAt    DateTime? // sync (camelCase)
+  invalidatedAt DateTime? // sync (camelCase)
+  refDate       String?   @map("ref_date") // store TEXT (ex. 2026-10) + core (ISO)
+  premisesHash  String?   @map("premises_hash") // store + core (SHA256 premissas)
+  tz            String?   @default("America/Sao_Paulo") // store
+  periodStart   DateTime? @map("period_start") // store
+  periodEnd     DateTime? @map("period_end") // store
+  payload       Json? // store + core
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime? @default(now()) @updatedAt // sync (camelCase)
+  storedAt      DateTime? @map("updated_at") // store (snake_case)
+
+  @@unique([scope, refDate, premisesHash])
+  @@unique([orgId, scope, refDate, premisesHash])
+  @@index([orgId, scope])
+  @@map("finance_projection_snapshots")
+}
+
+// Plano de contas por organização (core). `code` único por org.
+model FinanceFinancialCategory {
+  id           String                        @id @default(cuid())
+  orgId        String // opaco cross-schema: customers.Customer.id (organização)
+  code         String
+  name         String?
+  type         String // INCOME | EXPENSE
+  active       Boolean                       @default(true)
+  createdAt    DateTime                      @default(now())
+  updatedAt    DateTime                      @default(now()) @updatedAt
+  receivables  FinanceReceivable[]
+  payables     FinancePayable[]
+  transactions FinanceFinancialTransaction[]
+
+  @@unique([orgId, code])
+  @@index([orgId])
+  @@map("finance_financial_categories")
+}
+
+// Contas financeiras por organização (core). balanceCents: SOMENTE via
+// FinancialTransaction (baixa core). Sem escrita direta; sync não toca aqui.
+model FinanceFinancialAccount {
+  id           String                        @id @default(cuid())
+  orgId        String // opaco cross-schema: customers.Customer.id (organização)
+  code         String
+  name         String?
+  type         String // CASH | BANK | ASAAS_WALLET
+  balanceCents Int                           @default(0)
+  active       Boolean                       @default(true)
+  createdAt    DateTime                      @default(now())
+  updatedAt    DateTime                      @default(now()) @updatedAt
+  transactions FinanceFinancialTransaction[]
+  receivables  FinanceReceivable[]
+  payables     FinancePayable[]
+
+  @@unique([orgId, code])
+  @@index([orgId])
+  @@map("finance_financial_accounts")
+}
+
+// Outbox do core (baixas: finance.receivable.received.v1,
+// finance.payable.paid.v1). Relay publica; consumidores idempotentes por
+// eventId — mesmo padrão de billing.outbox_events.
+model FinanceFinanceOutbox {
+  id          String   @id @default(cuid())
+  eventId     String   @unique
+  orgId       String?
+  aggregate   String // Receivable | Payable | FinancialTransaction
+  aggregateId String
+  type        String
+  payload     Json
+  occurredAt  DateTime @default(now())
+  published   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([published])
+  @@map("finance_finance_outbox")
+}
+
+// Jobs da automação financeira (despesas via Asaas Bill Payments +
+// receitas via cobrança automática). Idempotência (PROJECT.md §5):
+// UNIQUE(idempotencyKey) — replay da mesma chave retorna o existente sem
+// reexecutar o provider. Nunca toca em saldo (REGRA DE OURO intacta).
+model FinanceFinanceAutomationJob {
+  id             String             @id @default(cuid())
+  idempotencyKey String             @unique
+  orgId          String // opaco cross-schema: customers.Customer.id (organização)
+  kind           String // BILL_PAY | AUTO_CHARGE
+  payableId      String? // FK intra-schema -> Payable.id (Fase 9, RESTRICT)
+  payable        FinancePayable?    @relation(fields: [payableId], references: [id], onDelete: Restrict)
+  receivableId   String? // FK intra-schema -> Receivable.id (Fase 9, RESTRICT)
+  receivable     FinanceReceivable? @relation(fields: [receivableId], references: [id], onDelete: Restrict)
+  barcodeMasked  String? // máscara p/ suporte (nunca o número integral)
+  scheduleDate   DateTime?
+  provider       String             @default("ASAAS")
+  externalId     String?
+  status         String             @default("QUEUED") // QUEUED | SCHEDULED | RUNNING | DONE | FAILED | CANCELED
+  attempts       Int                @default(0)
+  lastError      String?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @default(now()) @updatedAt
+
+  @@index([orgId, payableId])
+  @@index([orgId, receivableId])
+  @@map("finance_finance_automation_jobs")
+}
+
+// Notificações in-system do financeiro (sino do terminal administrativo).
+// Idempotência (PROJECT.md §5): UNIQUE(eventId) — replay não duplica.
+// Corpo sem código de barras integral (só máscara) — LGPD.
+model FinanceFinanceNotification {
+  id        String   @id @default(cuid())
+  orgId     String // opaco cross-schema: customers.Customer.id (organização)
+  eventId   String   @unique
+  kind      String // EXPENSE_CREATED | BILL_SCHEDULED | BILL_PAID | BILL_PAY_FAILED | CHARGE_ISSUED | CHARGE_FAILED | ...
+  title     String
+  body      String
+  severity  String   @default("INFO") // INFO | WARN | ERROR
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([orgId, createdAt])
+  @@index([orgId, read])
+  @@map("finance_finance_notifications")
+}
+
+// ===== LICENSING =====
+// Stub Fase 1 — chaves conforme PROJECT.md §2: nunca plaintext, só hash/prefixo/sufixo + encriptado p/ reemissão.
+// Fase 3 (aditivo): vigência + token_version + limite de devices (PROJECT.md §§1-2, §4). Sem reescrever o core.
+model LicensingLicense {
+  id             String  @id @default(cuid())
+  // Referência opaca cross-schema — origem: customers.Customer.id (titular). Sem @relation cross-schema.
+  ownerType      String // CUSTOMER | ORGANIZATION (titular opaco cross-schema)
+  ownerId        String
+  // Referência opaca cross-schema — origem: products.Product.id / products.Plan.id. Sem @relation cross-schema.
+  productId      String
+  planId         String?
+  contractItemId String? // opaco cross-schema: access.ContractItem.id (origem da contratacao)
+  kind           String  @default("monthly") // monthly | annual
+
+  key_hash   String  @unique // SHA256(key)
+  key_prefix String // 4 chars p/ suporte
+  key_last4  String // últimos 4 p/ suporte
+  key_enc    String? // AES-256-GCM/KMS, só p/ reemissão auditada
+
+  // Vigência (PROJECT.md §1): inicia na confirmação do pagamento.
+  // expires_at = starts_at + 1M/12M calendário UTC; grace_until = expires_at + 3d.
+  issuedAt     DateTime  @default(now())
+  startsAt     DateTime?
+  expiresAt    DateTime?
+  graceUntil   DateTime?
+  // Rótulo de exibição do titular (mask-friendly, ex. nome fantasia) p/
+  // agregados admin sem lookup cross-schema (LGPD: só o necessário p/ suporte).
+  ownerLabel   String?
+  // Revogação: bump invalida JWTs e offline-tokens no próximo online (PROJECT.md §2).
+  tokenVersion Int       @default(1)
+  // Limite de máquinas vinculadas (enforcement no backend, Fase 3).
+  maxDevices   Int       @default(3)
+  // Feature codes congelados no momento da emissão (opaco p/ offline-token `feat`).
+  // Feature codes congelados no momento da emissão (opaco p/ offline-token `feat`).
+  features     Json?
+
+  // Promoção de origem (desconto/comissão de influenciador). Opaco cross-schema? Não — vive no mesmo schema licensing.
+  promotionId String?
+
+  status    String   @default("pending_payment") // pending_payment | active | suspended | revoked (+ grace/expired derivados na leitura)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  devices LicensingLicenseDevice[]
+
+  @@index([ownerType, ownerId])
+  @@index([status])
+  @@index([status, expiresAt])
+  @@map("licensing_licenses")
+}
+
+model LicensingLicenseDevice {
+  id                String           @id @default(cuid())
+  license           LicensingLicense @relation(fields: [licenseId], references: [id])
+  licenseId         String
+  // HMAC(secret_rotativo, license_id || app_instance_id). Nunca hardware cru (ver PROJECT.md §4).
+  device_hash       String
+  // Rótulo do aparelho cifrado (AES-256-GCM/KMS). Stub: base64 até KMS existir.
+  device_label_enc  String?
+  firstSeenAt       DateTime         @default(now())
+  lastSeenAt        DateTime         @default(now())
+  // IP mascarado /24 p/ detecção (raw só em memória; PROJECT.md §4).
+  ip_hint           String?
+  ip_hash           String?
+  // active | blocked | rotated | unlinked (unlinked = vínculo removido, hash em trilha/outbox).
+  status            String           @default("active")
+  // Clone: mesmo hash com sinais impossíveis (geo/IP, iat futuro, contador divergente).
+  cloned_suspect    Boolean          @default(false)
+  cloned_evidence   Json?
+  // Rotate: hash sucessor + expiração da janela de duplo-aceite (15min).
+  rotated_to        String?
+  rotate_expires_at DateTime?
+  // Contador monotônico do token offline (divergência = rollback/replay = clone).
+  last_ctr          Int?
+  last_country      String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @default(now()) @updatedAt
+
+  @@unique([licenseId, device_hash])
+  @@map("licensing_license_devices")
+}
+
+model LicensingOutboxEvent {
+  id          String   @id @default(cuid())
+  eventId     String   @unique
+  aggregate   String
+  aggregateId String
+  type        String
+  payload     Json
+  occurredAt  DateTime @default(now())
+  published   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@map("licensing_outbox_events")
+}
+
+// Promoção comercial (bonificação ou desconto) com rastreio de influenciador/comissão.
+model LicensingPromotion {
+  id                    String   @id @default(cuid())
+  productId             String
+  // BONUS (sem login/cadastro — trial/demo) | DISCOUNT (exige login; aplica % off no produto)
+  type                  String   @default("BONUS")
+  // Código parcial distribuído (faltam 4 dígitos): ex. AURUM-XXXX-XXXX-****
+  promoCode             String   @unique
+  // Prefixo base da chave (15 chars) e hash da chave completa original (para derivar sufixo único).
+  keyBasePrefix         String?
+  keyBaseHash           String?
+  // Desconto aplicado ao produto (apenas type=DISCOUNT). 0..100
+  discountPercent       Int      @default(0)
+  // Influenciador / fonte
+  influencerName        String?
+  influencerPlatformUrl String?
+  influencerSource      String?
+  // Comissão líquida sobre o valor pago (apenas type=DISCOUNT). 0..100
+  commissionPercent     Int      @default(0)
+  // Validade em horas (null = vitalícia)
+  expiresInHours        Int?
+  maxDevices            Int      @default(1)
+  note                  String?
+  status                String   @default("ACTIVE") // ACTIVE | PAUSED | EXPIRED
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @default(now()) @updatedAt
+
+  activations LicensingPromotionActivation[]
+
+  @@index([productId, status])
+  @@map("licensing_promotions")
+}
+
+model LicensingPromotionActivation {
+  id               String             @id @default(cuid())
+  promotionId      String
+  promotion        LicensingPromotion @relation(fields: [promotionId], references: [id])
+  licenseId        String?
+  customerId       String? // AurumBit account identity
+  // Chave completa gerada (4 dígitos derivados da parcial)
+  keyHash          String?
+  keyMasked        String?
+  // Valor pago e comissão calculada
+  amountPaidCents  Int                @default(0)
+  commissionCents  Int                @default(0)
+  commissionStatus String             @default("PENDING") // PENDING | SETTLED
+  activatedAt      DateTime           @default(now())
+
+  @@index([promotionId])
+  @@index([customerId])
+  @@map("licensing_promotion_activations")
+}
+
+// ===== PRODUCTS =====
+// Fase 2 — Products base (sem Licensing devices/offline-token, sem Billing/Asaas).
+// Catálogo imutável (REQUIREMENTS.md §2): preço NUNCA muda via UPDATE.
+// Novo preço = nova linha ProductPlan (code + valid_from UNIQUE); linha antiga
+// vai para ARCHIVED com superseded_by apontando a sucessora.
+// Nota Fase 1: model Plan (stub) foi substituído por ProductPlan; sem migrations
+// geradas até aqui, a primeira migration já nasce com o desenho final.
+
+// Produto vendável. code é o identificador estável cross-schema
+// (access.ContractItem.productId referencia este code/id como String opaca).
+model ProductsProduct {
+  id              String   @id @default(cuid())
+  code            String   @unique // ex.: AURUM_TERMINAL
+  name            String
+  slug            String   @unique // compat Fase 1 (rotas/SEO)
+  description     String?
+  status          String   @default("ACTIVE") // DRAFT | ACTIVE | ARCHIVED
+  // Limite padrão de máquinas por licença do produto (1..100; UI valida).
+  // Sem migrations versionadas até aqui: coluna aplicada via `prisma db push`
+  // (baseline de migrations TBD depois do push inicial).
+  machinesAllowed Int      @default(3) @map("machines_allowed")
+  // Plataformas suportadas pelo produto — slugs do catálogo canônico
+  // (windows | macos | linux | web | apple). O slug é o MESMO id do catálogo
+  // de ícones (`tools/build-tag-icons.py`), então é ESTÁVEL e vai pro banco:
+  // nunca renomear sem migration de dado. Array vazio = produto sem
+  // plataforma declarada (NÃO significa "todas"). Slug fora do catálogo é
+  // rejeitado (fail-closed) no service, nunca persistido em silêncio.
+  platforms       Json     @default("[]") @map("platforms")
+  // Como o produto é entregue ao cliente. OFFLINE = opera só no dispositivo,
+  // sem rede (comportamento legado de tudo que já existe). HYBRID = opera
+  // offline mas sincroniza estado com o servidor. Default OFFLINE.
+  deliveryMode    String   @default("OFFLINE") @map("delivery_mode") // OFFLINE | HYBRID
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @default(now()) @updatedAt
+
+  versions ProductsProductVersion[]
+  plans    ProductsProductPlan[]
+  images   ProductsProductImage[]
+
+  @@map("products_products")
+}
+
+model ProductsProductVersion {
+  id        String          @id @default(cuid())
+  product   ProductsProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+  productId String
+  version   String // ex.: 1.0.0
+  changelog String?
+  createdAt DateTime        @default(now())
+
+  @@unique([productId, version])
+  @@map("products_product_versions")
+}
+
+// Capacidade concedível. kind: BOOLEAN (liga/desliga) | QUOTA (renovável,
+// ex.: assentos) | LIMIT (teto, ex.: req/min). Valor concreto vai em
+// PlanFeature.value; Entitlement.quotaValue espelha o concedido.
+model ProductsFeature {
+  id          String   @id @default(cuid())
+  code        String   @unique // ex.: TERMINAL_REALTIME
+  name        String
+  description String?
+  kind        String // BOOLEAN | QUOTA | LIMIT
+  unit        String? // ex.: seats, req/min (só QUOTA/LIMIT)
+  // Fase 8: canal da capability (WEB | DESKTOP | BOTH). Default BOTH =
+  // comportamento legado (sem gating por canal). Servidor filtra no
+  // check-access; app replica a matriz p/ UX (nunca autoriza sozinho).
+  channel     String   @default("BOTH") // WEB | DESKTOP | BOTH
+  createdAt   DateTime @default(now())
+
+  plans ProductsPlanFeature[]
+
+  @@map("products_features")
+}
+
+// Linha de catálogo. priceCents é IMUTÁVEL por contrato de aplicação
+// (sem endpoint de update; só create + archive).
+model ProductsProductPlan {
+  id              String                @id @default(cuid())
+  product         ProductsProduct       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  productId       String
+  code            String // ex.: TERMINAL_PRO_MONTHLY
+  name            String
+  priceCents      Int // centavos, congelado na linha
+  billingInterval String // MONTH | YEAR | ONE_TIME
+  validFrom       DateTime
+  validTo         DateTime?
+  status          String                @default("DRAFT") // DRAFT | ACTIVE | ARCHIVED
+  successor       ProductsProductPlan?  @relation("products_PlanSupersession", fields: [supersededBy], references: [id], onDelete: SetNull)
+  supersededBy    String?
+  predecessors    ProductsProductPlan[] @relation("products_PlanSupersession")
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @default(now()) @updatedAt
+
+  features ProductsPlanFeature[]
+
+  @@unique([code, validFrom])
+  @@index([productId, status])
+  @@index([status, validFrom])
+  @@map("products_product_plans")
+}
+
+// PK composta plan+feature. value: QUOTA/LIMIT = quantidade ("5");
+// BOOLEAN = "true"/"false". Ausência da linha = feature não incluída.
+model ProductsPlanFeature {
+  plan      ProductsProductPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  planId    String
+  feature   ProductsFeature     @relation(fields: [featureId], references: [id], onDelete: Restrict)
+  featureId String
+  value     String?
+  createdAt DateTime            @default(now())
+
+  @@id([planId, featureId])
+  @@map("products_plan_features")
+}
+
+// Galeria em disco (VPS): metadados no PG, bytes em PRODUCT_IMAGES_DIR
+// (default <cwd>/data/product-images; NUNCA dentro do repo).
+// filename é `uuid+ext` gerado no backend (único, sem path — anti traversal).
+model ProductsProductImage {
+  id           String          @id @default(cuid())
+  product      ProductsProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+  productId    String          @map("product_id")
+  filename     String          @unique // ex.: 550e8400-....png (basename, sem diretório)
+  originalName String          @map("original_name")
+  mime         String
+  sizeBytes    Int             @map("size_bytes")
+  createdAt    DateTime        @default(now()) @map("created_at")
+
+  @@index([productId])
+  @@map("products_product_images")
+}
+
+model ProductsOutboxEvent {
+  id          String   @id @default(cuid())
+  eventId     String   @unique
+  aggregate   String
+  aggregateId String
+  type        String
+  payload     Json
+  occurredAt  DateTime @default(now())
+  published   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@map("products_outbox_events")
+}

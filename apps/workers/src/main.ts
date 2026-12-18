@@ -38,19 +38,19 @@ import { OUTBOX_RELAY_DOMAINS, runOutboxRelayTick } from './queues/outbox.relay'
 
 dotenv.config();
 
-// Fila durável em PostgreSQL (pg-boss). Redis saiu do sistema: os workers
-// consomem o schema `queue` do mesmo banco, com retry/backoff e DLQ.
+// Fila durável em SQLite (node:sqlite). Os workers consomem as tabelas
+// `queue_*` do mesmo arquivo do banco Prisma (`DATABASE_URL_SQLITE`).
 const envSchema = z
   .object({
-    DATABASE_URL_QUEUE: z.string().min(1).optional(),
-    DATABASE_URL: z.string().min(1).optional(),
+    QUEUE_SQLITE_URL: z.string().min(1).optional(),
+    DATABASE_URL_SQLITE: z.string().min(1).optional(),
     API_BASE_URL: z.string().default('http://localhost:3000'),
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
   })
-  .refine((v) => Boolean(v.DATABASE_URL_QUEUE ?? v.DATABASE_URL), {
-    message: 'DATABASE_URL_QUEUE (ou DATABASE_URL) é obrigatório para a fila Postgres',
+  .refine((v) => Boolean(v.QUEUE_SQLITE_URL ?? v.DATABASE_URL_SQLITE), {
+    message: 'DATABASE_URL_SQLITE (ou QUEUE_SQLITE_URL) é obrigatório para a fila SQLite',
   });
 
 function loadEnv() {
@@ -81,7 +81,7 @@ async function main(): Promise<void> {
   });
 
   // --- Política das filas --------------------------------------------------
-  // DLQs primeiro: pg-boss exige que a fila de destino do dead letter exista.
+  // DLQs primeiro: o consumidor de DLQ precisa existir antes do dead letter.
   await ensureQueue({ name: LICENSING_QUEUES.dlq });
   await ensureQueue({ name: BILLING_QUEUES.dlq });
   await ensureQueue({ name: FINANCE_QUEUES.dlq });

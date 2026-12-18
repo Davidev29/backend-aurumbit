@@ -1,29 +1,30 @@
 /**
  * Driver de fila do `apps/api`.
  *
- * HISTÓRICO: a escolha era BullMQ/Redis (`memory` | `bullmq`). Redis saiu do
- * sistema: a fila durável agora é PostgreSQL (pg-boss, via `@aurum-bit/queue`).
+ * A fila durável é SQLite (`@aurum-bit/queue`, tabelas `queue_*` no mesmo
+ * arquivo do Prisma).
  *
- * - `postgres` (DEFAULT): jobs persistidos no schema `queue` do próprio banco.
+ * - `sqlite` (DEFAULT): jobs persistidos no arquivo SQLite.
  *   Sobrevivem a restart, têm retry com backoff e DLQ.
  * - `memory`: fila in-memory (testes/dev sem banco). Em produção o boot emite
  *   ERROR exatamente por isso — degradar em silêncio é o que não pode existir.
  *
- * O contrato dos produtores continua o mesmo (`add(name, data, { jobId })`):
- * `jobId` vira `singletonKey` no pg-boss (dedupe) e os consumidores seguem
- * idempotentes por eventId.
+ * O contrato dos produtores é `add(name, data, { jobId })`: `jobId` vira
+ * `singleton_key` na fila (dedupe) e os consumidores seguem idempotentes por
+ * eventId.
  */
 import { Logger } from '@nestjs/common';
 import { sendJob } from '@aurum-bit/queue';
 
-export type QueueDriver = 'memory' | 'postgres';
+export type QueueDriver = 'memory' | 'sqlite';
 
-export const QUEUE_DRIVERS: readonly QueueDriver[] = ['memory', 'postgres'];
+export const QUEUE_DRIVERS: readonly QueueDriver[] = ['memory', 'sqlite'];
 
 /** Driver efetivo. Valor inválido falha na hora (`env.schema.ts` barra no boot). */
 export function queueDriver(): QueueDriver {
   const raw = (process.env.QUEUE_DRIVER ?? '').trim().toLowerCase();
-  if (raw === '') return 'postgres';
+  if (raw === '') return 'sqlite';
+  if (raw === 'postgres') return 'sqlite'; // alias aceito: a fila durável é SQLite
   if (!(QUEUE_DRIVERS as readonly string[]).includes(raw)) {
     throw new Error(`QUEUE_DRIVER inválido: "${raw}" (esperado: ${QUEUE_DRIVERS.join('|')})`);
   }
@@ -41,7 +42,7 @@ const announced = new Set<string>();
 /**
  * Resolve o driver e registra UMA vez por fila qual está ativo. Nunca
  * silencioso: `memory` fora de produção = log informativo; `memory` em
- * produção = ERROR; `postgres` = log informativo.
+ * produção = ERROR.
  */
 export function announceQueueDriver(scope: string): QueueDriver {
   const driver = queueDriver();
@@ -50,7 +51,7 @@ export function announceQueueDriver(scope: string): QueueDriver {
   const detail = JSON.stringify({ event: 'queue.driver', queue: scope, driver });
   if (driver === 'memory' && isProduction()) {
     logger.error(
-      `${detail} — em produção NADA é enfileirado; use QUEUE_DRIVER=postgres (fila no banco)`,
+      `${detail} — em produção NADA é enfileirado; use QUEUE_DRIVER=sqlite (fila no banco)`,
     );
   } else if (driver === 'memory') {
     logger.log(`${detail} — fila in-memory (dev/test)`);
@@ -66,10 +67,10 @@ export interface QueueAddOptions {
 }
 
 /**
- * Adapter genérico de produção: implementa o port `add` sobre a fila Postgres.
+ * Adapter genérico de produção: implementa o port `add` sobre a fila SQLite.
  * Erros nunca propagam (`sendJob` captura): o request que enfileirou continua.
  */
-export class PostgresJobQueue<TData extends object, TOpts extends QueueAddOptions = QueueAddOptions> {
+export class SqliteJobQueue<TData extends object, TOpts extends QueueAddOptions = QueueAddOptions> {
   constructor(private readonly queueName: string) {}
 
   async add(_name: string, data: TData, opts: TOpts): Promise<{ id: string } | null> {

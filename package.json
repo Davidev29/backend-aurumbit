@@ -12,6 +12,9 @@
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "gates:check": "node tools/check-gates.mjs",
+    "sqlite:schema": "node tools/sqlite-schema.mjs && prisma format --schema prisma/sqlite/schema.prisma",
+    "sqlite:generate": "prisma generate --schema prisma/sqlite/schema.prisma",
+    "sqlite:migrate": "prisma migrate dev --schema prisma/sqlite/schema.prisma",
     "catalog:sync": "node tools/sync-platform-catalog.mjs",
     "catalog:check": "node tools/sync-platform-catalog.mjs --check",
     "test:e2e": "npm --prefix apps/api run test:e2e",
@@ -25,18 +28,22 @@
     "eslint": "^9.0.0",
     "eslint-plugin-react-hooks": "^5",
     "prettier": "^3.3.0",
+    "prisma": "6.8.0",
     "turbo": "^2.0.0",
     "typescript": "^5.5.0",
     "typescript-eslint": "^8",
     "vitest": "^3"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.5"
   },
   "pnpm": {
     "overrides": {
       "postcss": "8.5.30",
       "deepmerge-ts": "8.0.0"
     }
+  },
+  "dependencies": {
+    "@prisma/client": "6.8.0"
   }
 }

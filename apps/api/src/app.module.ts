@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { join } from 'node:path';
 import { LoggerModule } from 'nestjs-pino';
 import { GuardsModule } from './common/guards/guards.module';
+import { PrismaModule } from './common/prisma/prisma.module';
 import { RateLimitModule } from './common/rate-limit/rate-limit.module';
 import { validateEnv } from './config/env.schema';
 import { AdminModule } from './admin/admin.module';
@@ -25,7 +26,7 @@ import { RetentionModule } from './modules/retention/retention.module';
 @Module({
   imports: [
     // `envFilePath` explícito: o default (cwd-relativo) falhou silenciosamente
-    // no dev Windows (pool PG viu vars parciais) — resolve a partir do módulo.
+    // no dev Windows (vars parciais) — resolve a partir do módulo.
     ConfigModule.forRoot({
       isGlobal: true,
       cache: true,
@@ -51,6 +52,7 @@ import { RetentionModule } from './modules/retention/retention.module';
     // de auth (só age nos 4 prefixos; resto = allow; /health/* excluído).
     RateLimitModule,
     GuardsModule,
+    PrismaModule,
     HealthModule,
     AdminModule,
     DlqAdminModule,

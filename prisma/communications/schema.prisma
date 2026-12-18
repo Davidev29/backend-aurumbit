@@ -11,7 +11,7 @@ datasource db {
 }
 
 // Fase 4 — Resend + templates reais (PROJECT.md §§5-6, REQUIREMENTS.md §4).
-// - Idempotência: `eventId` UNIQUE global (= BullMQ jobId = Resend
+// - Idempotência: `eventId` UNIQUE global (= jobId da fila = Resend
 //   idempotencyKey). `INSERT ... ON CONFLICT ("eventId") DO NOTHING` →
 //   replay nunca duplica envio (segunda camada: Resend idempotencyKey).
 // - LGPD: e-mail cru NUNCA persiste (só transita fila→Resend em memória).
