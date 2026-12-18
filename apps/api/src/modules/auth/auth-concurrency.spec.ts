@@ -406,7 +406,7 @@ describe('D2-3 chave do segredo MFA é dedicada e rotacionável', () => {
 // ===========================================================================
 
 describe('D2-4 segredos placeholder não passam na validação', () => {
-  const base = { DATABASE_URL: 'postgres://u:p@localhost:5432/db' };
+  const base = { DATABASE_URL_SQLITE: 'file:./aurumbit.db' };
 
   it('rejeita o JWT_SECRET do .env.example (TROCAR_*, 39 chars, passava em min(16))', () => {
     expect(() => validateEnv({ ...base, JWT_SECRET: 'TROCAR_JWT_SECRET_GERADO_MIN_32_BYTES' })).toThrow(/placeholder/);
@@ -440,19 +440,14 @@ describe('D2-4 segredos placeholder não passam na validação', () => {
   it('NÃO quebra o .env de desenvolvimento real (64 hex) e exige MFA_ENC_KEY em produção', () => {
     expect(() => validateEnv({ ...base, JWT_SECRET: '19366c31d0752fa6e08a2add9e66c9a1551b3d85a4e26b759238a056a0fc657c' })).not.toThrow();
     const prod = { ...base, NODE_ENV: 'production', JWT_SECRET: 'a'.repeat(48) };
-    // As 9 DATABASE_URL_* de domínio também são obrigatórias em produção: para
-    // isolar a asserção de MFA_ENC_KEY, preenche todas.
-    const domains = ['AUTH', 'CUSTOMERS', 'PRODUCTS', 'ACCESS', 'LICENSING', 'BILLING', 'FINANCE', 'AUDIT', 'COMMUNICATIONS'];
-    const full: Record<string, unknown> = { ...prod };
-    for (const d of domains) full[`DATABASE_URL_${d}`] = 'postgres://u:p@localhost:6432/aurumbit';
     let caught = '';
     try {
-      validateEnv(full);
+      validateEnv(prod);
     } catch (e) {
       caught = (e as Error).message;
     }
     expect(caught).toMatch(/MFA_ENC_KEY é obrigatória em produção/);
-    expect(() => validateEnv({ ...full, MFA_ENC_KEY: 'k'.repeat(64) })).not.toThrow();
+    expect(() => validateEnv({ ...prod, MFA_ENC_KEY: 'k'.repeat(64) })).not.toThrow();
   });
 });
 
@@ -461,7 +456,7 @@ describe('D2-4 segredos placeholder não passam na validação', () => {
 // ===========================================================================
 
 describe('P0-2 AUTH_JWT_SECRET divergente de JWT_SECRET aborta o boot', () => {
-  const base = { DATABASE_URL: 'postgres://u:p@localhost:5432/db' };
+  const base = { DATABASE_URL_SQLITE: 'file:./aurumbit.db' };
   const JWT_A = '9f3a7c1bd4e280f65a1c9d38e7b04f2615ad93c7e8b120d6f349ac5710be82df';
   const JWT_B = '19366c31d0752fa6e08a2add9e66c9a1551b3d85a4e26b759238a056a0fc657c';
 

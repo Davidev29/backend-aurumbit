@@ -1,13 +1,10 @@
 generator client {
   provider = "prisma-client-js"
-  previewFeatures = ["multiSchema"]
-  output   = "../../node_modules/.prisma/access"
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL_ACCESS")
-  schemas = ["access"]
+  provider = "sqlite"
+  url      = env("DATABASE_URL_SQLITE")
 }
 
 // Fase 2 — Access base (sem LicenseDevice/offline-token → Fase 3; sem Asaas/Billing).
@@ -27,9 +24,7 @@ model AccessGrant {
   createdAt DateTime @default(now())
 
   @@unique([subjectId, orgId, role])
-  @@map("access_grants")
-  @@schema("access")
-}
+  @@map("access_grants")}
 
 // Contrato de acesso. Congela preço no ContractItem.unitPriceCents
 // (REQUIREMENTS.md §2: "Contract congela preço").
@@ -47,9 +42,7 @@ model Contract {
 
   @@index([ownerType, ownerId])
   @@index([status])
-  @@map("contracts")
-  @@schema("access")
-}
+  @@map("contracts")}
 
 model ContractItem {
   id             String    @id @default(cuid())
@@ -67,9 +60,7 @@ model ContractItem {
 
   @@index([contractId])
   @@index([status])
-  @@map("contract_items")
-  @@schema("access")
-}
+  @@map("contract_items")}
 
 // Fonte da verdade do check-access. UNIQUE cobre owner+product+feature+origin+
 // origin_id (REQUIREMENTS.md §2) mais ownerType p/ isolar PF vs organização.
@@ -100,9 +91,7 @@ model Entitlement {
   // Fase 9 (ADR-006 §8): caminho quente check-access; map = nome do índice
   // criado na migration 0003 (zero-drift no migrate diff).
   @@index([ownerId, productId, featureCode], map: "idx_entitlements_lookup")
-  @@map("entitlements")
-  @@schema("access")
-}
+  @@map("entitlements")}
 
 // Cortesia. reason >= 10 chars (validado na API). ends_at null = vitalícia
 // (ainda assim revogável → status REVOKED).
@@ -120,9 +109,7 @@ model BonusGrant {
   updatedAt   DateTime  @updatedAt @default(now())
 
   @@index([ownerId, status])
-  @@map("bonus_grants")
-  @@schema("access")
-}
+  @@map("bonus_grants")}
 
 // Trilha de ajustes manuais (suspend/revoke/cancel...). reason >= 10 chars.
 model AccessAdjustment {
@@ -135,9 +122,7 @@ model AccessAdjustment {
   createdAt  DateTime @default(now())
 
   @@index([targetType, targetId])
-  @@map("access_adjustments")
-  @@schema("access")
-}
+  @@map("access_adjustments")}
 
 model OutboxEvent {
   id          String   @id @default(cuid())
@@ -150,7 +135,5 @@ model OutboxEvent {
   published   Boolean  @default(false)
   createdAt   DateTime @default(now())
 
-  @@map("outbox_events")
-  @@schema("access")
-}
+  @@map("outbox_events")}
 

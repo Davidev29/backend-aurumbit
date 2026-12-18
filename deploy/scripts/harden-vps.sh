@@ -162,7 +162,7 @@ else
 fi
 
 # --- 7. Disco: df + delega ao disk-check.sh ---
-run_sh "df -h / /var/lib/docker"
+run_sh "df -h / /var/lib"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -x "$SCRIPT_DIR/disk-check.sh" ]; then
   run_sh "$SCRIPT_DIR/disk-check.sh"

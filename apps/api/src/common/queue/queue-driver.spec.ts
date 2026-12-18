@@ -1,7 +1,7 @@
 /**
  * Driver de fila (achado N1).
  *
- * Prova que: (1) o default agora é `postgres` (fila durável no banco);
+ * Prova que: (1) o default é `sqlite` (fila durável no banco);
  * (2) `memory` continua existindo para testes/dev e a degradação NUNCA é
  * silenciosa (ERROR em produção); (3) as factories caem no in-memory quando o
  * driver é `memory`, sem abrir conexão nenhuma.
@@ -48,8 +48,8 @@ describe('queueDriver', () => {
     expect(queueDriver()).toBe('sqlite');
   });
 
-  it('aceita sqlite/memory (e o alias postgres) sem diferenciar caixa/espaços', () => {
-    process.env.QUEUE_DRIVER = ' POSTGRES ';
+  it('aceita sqlite/memory sem diferenciar caixa/espaços', () => {
+    process.env.QUEUE_DRIVER = ' SQLITE ';
     expect(queueDriver()).toBe('sqlite');
     process.env.QUEUE_DRIVER = 'Memory';
     expect(queueDriver()).toBe('memory');
@@ -104,7 +104,7 @@ describe('announceQueueDriver — degradação nunca silenciosa', () => {
     expect(String(log.mock.calls[0]?.[0] ?? '')).toContain('fila in-memory');
   });
 
-  it('postgres não emite ERROR de degradação, nem em produção', () => {
+  it('sqlite não emite ERROR de degradação, nem em produção', () => {
     process.env.NODE_ENV = 'production';
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);

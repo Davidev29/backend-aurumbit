@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // deploy/scripts/seed-prod.mjs — seed REAL idempotente (admin + catálogo mínimo).
 //
-// Mesma ordem e mesmos upserts do antigo seed em psql, agora via Prisma/SQLite:
+// Seed idempotente via Prisma/SQLite:
 //   1. AuthUserIdentity: admin (ACTIVE, e-mail verificado).
 //   2. AuthCredential: senha do admin (scrypt PHC, mesmo formato de
 //      apps/api/src/modules/auth/crypto.ts).

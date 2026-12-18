@@ -1,5 +1,5 @@
 [Unit]
-Description=Aurum Bit workers (Postgres queue)
+Description=Aurum Bit workers (SQLite queue)
 After=network.target aurum-api.service
 
 [Service]

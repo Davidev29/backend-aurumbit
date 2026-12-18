@@ -167,13 +167,11 @@ function workspaceRoot(start: string): string {
 /**
  * Resolve o arquivo do banco. Caminhos relativos seguem a convenção do repo:
  * `<raiz>/prisma/sqlite/<nome>` (o mesmo arquivo que o Prisma usa, já que o
- * schema vive em prisma/sqlite). URLs `postgres://` são recusadas.
+ * schema vive em prisma/sqlite). Qualquer URL que não seja `file:` é recusada.
  */
 export function resolveQueueDbFile(connectionString: string): string {
-  if (/^(postgres|postgresql):\/\//i.test(connectionString)) {
-    throw new Error(
-      'A fila é SQLite: defina DATABASE_URL_SQLITE="file:./aurumbit.db".',
-    );
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(connectionString) && !connectionString.startsWith('file:')) {
+    throw new Error('A fila é SQLite: defina DATABASE_URL_SQLITE="file:./aurumbit.db".');
   }
   const raw = connectionString.startsWith('file:') ? connectionString.slice('file:'.length) : connectionString;
   if (raw.startsWith(':')) return raw; // :memory:
@@ -181,9 +179,9 @@ export function resolveQueueDbFile(connectionString: string): string {
   return path.resolve(workspaceRoot(process.cwd()), 'prisma', 'sqlite', raw);
 }
 
-/** URL da fila: `QUEUE_SQLITE_URL` > `DATABASE_URL_SQLITE` > fallback (`DATABASE_URL_QUEUE`/`DATABASE_URL`). */
+/** URL da fila: `QUEUE_SQLITE_URL` > `DATABASE_URL_SQLITE`. */
 export function queueConnectionString(env: NodeJS.ProcessEnv = process.env): string {
-  const url = env.QUEUE_SQLITE_URL ?? env.DATABASE_URL_SQLITE ?? env.DATABASE_URL_QUEUE ?? env.DATABASE_URL;
+  const url = env.QUEUE_SQLITE_URL ?? env.DATABASE_URL_SQLITE;
   if (!url || url.trim() === '') {
     throw new Error('DATABASE_URL_SQLITE (ou QUEUE_SQLITE_URL) é obrigatório para a fila SQLite');
   }

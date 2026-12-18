@@ -1,13 +1,10 @@
 generator client {
   provider = "prisma-client-js"
-  previewFeatures = ["multiSchema"]
-  output   = "../../node_modules/.prisma/customers"
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL_CUSTOMERS")
-  schemas = ["customers"]
+  provider = "sqlite"
+  url      = env("DATABASE_URL_SQLITE")
 }
 
 // Titular: PF global (identity) + Organização PJ opcional via OrganizationMembership
@@ -16,54 +13,40 @@ datasource db {
 
 enum CustomerKind {
   PF
-  PJ
-  @@schema("customers")
-}
+  PJ}
 
 enum CustomerStatus {
   PROSPECT
   PENDING_PAYMENT
   ACTIVE
   SUSPENDED
-  CANCELLED
-  @@schema("customers")
-}
+  CANCELLED}
 
 enum OrganizationStatus {
   ACTIVE
   SUSPENDED
-  CANCELLED
-  @@schema("customers")
-}
+  CANCELLED}
 
 enum MembershipRole {
   OWNER
   ADMIN
   FINANCE
-  MEMBER
-  @@schema("customers")
-}
+  MEMBER}
 
 enum MembershipStatus {
   INVITED
   ACTIVE
   SUSPENDED
-  REMOVED
-  @@schema("customers")
-}
+  REMOVED}
 
 enum ConsentPurpose {
   TERMS
   PRIVACY
-  MARKETING
-  @@schema("customers")
-}
+  MARKETING}
 
 enum ConsentStatus {
   GRANTED
-  WITHDRAWN
-  @@schema("customers")
-}
+  WITHDRAWN}
 
 model CustomerProfile {
   id             String         @id @default(cuid())
@@ -91,9 +74,7 @@ model CustomerProfile {
   updatedAt      DateTime       @updatedAt @default(now()) @map("updated_at")
 
   @@index([status])
-  @@map("customer_profiles")
-  @@schema("customers")
-}
+  @@map("customer_profiles")}
 
 model Organization {
   id          String             @id @default(cuid())
@@ -108,9 +89,7 @@ model Organization {
   profiles    CustomerProfile[]
   memberships OrganizationMembership[]
 
-  @@map("organizations")
-  @@schema("customers")
-}
+  @@map("organizations")}
 
 model OrganizationMembership {
   id             String           @id @default(cuid())
@@ -125,9 +104,7 @@ model OrganizationMembership {
 
   @@unique([organizationId, identityId])
   @@index([identityId])
-  @@map("organization_memberships")
-  @@schema("customers")
-}
+  @@map("organization_memberships")}
 
 model ConsentRecord {
   id         String         @id @default(cuid())
@@ -142,9 +119,7 @@ model ConsentRecord {
 
   @@unique([identityId, purpose, version])
   @@index([identityId])
-  @@map("consent_records")
-  @@schema("customers")
-}
+  @@map("consent_records")}
 
 // Outbox para publicação assíncrona (worker publica; a fila nunca é fonte definitiva).
 model OutboxEvent {
@@ -158,7 +133,5 @@ model OutboxEvent {
   published   Boolean  @default(false)
   createdAt   DateTime @default(now())
 
-  @@map("outbox_events")
-  @@schema("customers")
-}
+  @@map("outbox_events")}
 

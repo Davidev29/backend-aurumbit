@@ -1,13 +1,10 @@
 generator client {
   provider = "prisma-client-js"
-  previewFeatures = ["multiSchema"]
-  output   = "../../node_modules/.prisma/audit"
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL_AUDIT")
-  schemas = ["audit"]
+  provider = "sqlite"
+  url      = env("DATABASE_URL_SQLITE")
 }
 
 // Append-only: a aplicação nunca faz update/delete neste modelo.
@@ -28,9 +25,7 @@ model AuditEvent {
   // (mudaria a API do client). Retenção: NUNCA via DELETE — lifecycle por
   // DETACH de partição (docs/RUNBOOKS/audit.md).
 
-  @@map("audit_events")
-  @@schema("audit")
-}
+  @@map("audit_events")}
 
 // E6 (Fase 9): trilha de segurança particionada (audit.security_events).
 // Tipos fechados (CHECK no DDL): LOGIN_FAILED, MFA_FAILED, TOKEN_ROTATED,
@@ -51,7 +46,5 @@ model SecurityEvent {
   createdAt DateTime @default(now())
 
   @@index([type, createdAt])
-  @@map("security_events")
-  @@schema("audit")
-}
+  @@map("security_events")}
 

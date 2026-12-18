@@ -74,7 +74,7 @@ export class InMemoryProjectionQueue implements ProjectionQueuePort {
   }
 }
 
-/** Fila durável no banco no driver `postgres` (default). */
+/** Fila durável no banco no driver `sqlite` (default). */
 export function createProjectionQueue(): ProjectionQueuePort {
   if (announceQueueDriver(FINANCE_PROJECTION_QUEUE) === 'memory') {
     return new InMemoryProjectionQueue();

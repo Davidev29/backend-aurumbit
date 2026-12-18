@@ -1,13 +1,10 @@
 generator client {
   provider = "prisma-client-js"
-  previewFeatures = ["multiSchema"]
-  output   = "../../node_modules/.prisma/finance"
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL_FINANCE")
-  schemas = ["finance"]
+  provider = "sqlite"
+  url      = env("DATABASE_URL_SQLITE")
 }
 
 // Fase 5 — Finance core + Sync billing→finance + Projections (merge).
@@ -57,9 +54,7 @@ model LedgerEntry {
   kind        String   // CREDIT | DEBIT
   createdAt   DateTime @default(now())
 
-  @@map("ledger_entries")
-  @@schema("finance")
-}
+  @@map("ledger_entries")}
 
 model PayoutRequest {
   id          String   @id @default(cuid())
@@ -70,9 +65,7 @@ model PayoutRequest {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt @default(now())
 
-  @@map("payout_requests")
-  @@schema("finance")
-}
+  @@map("payout_requests")}
 
 // Recebível: espelho billing (sync) + conta a receber multi-org (core).
 model Receivable {
@@ -111,9 +104,7 @@ model Receivable {
   @@index([status])
   @@index([orgId, status])
   @@index([orgId, dueDate])
-  @@map("receivables")
-  @@schema("finance")
-}
+  @@map("receivables")}
 
 // Pagável: reembolso espelhado (sync) + conta a pagar multi-org (core).
 model Payable {
@@ -148,9 +139,7 @@ model Payable {
   @@index([orgId])
   @@index([status])
   @@index([orgId, dueDate])
-  @@map("payables")
-  @@schema("finance")
-}
+  @@map("payables")}
 
 // Movimento realizado (sync: 1 linha por efeito econômico; core: extrato +
 // ÚNICO mutador de FinancialAccount.balanceCents via baixa).
@@ -182,9 +171,7 @@ model FinancialTransaction {
   @@index([accountId])
   @@index([receivableId])
   @@index([payableId])
-  @@map("finance_transactions")
-  @@schema("finance")
-}
+  @@map("finance_transactions")}
 
 // Idempotência do consumidor sync (PROJECT.md §5). UNIQUE(eventId): o efeito
 // e este registro nascem na MESMA transação (ON CONFLICT DO NOTHING).
@@ -195,9 +182,7 @@ model FinanceProcessedEvent {
   occurredAt DateTime?
   createdAt  DateTime @default(now())
 
-  @@map("finance_processed_events")
-  @@schema("finance")
-}
+  @@map("finance_processed_events")}
 
 // Outbox do sync (contrato do relay: `outbox_events`, claim SKIP LOCKED,
 // jobId=eventId). Tipos: FinanceTransactionPosted, ReceivableOverdue,
@@ -213,9 +198,7 @@ model FinanceOutboxEvent {
   published   Boolean  @default(false)
   createdAt   DateTime @default(now())
 
-  @@map("outbox_events")
-  @@schema("finance")
-}
+  @@map("outbox_events")}
 
 // Snapshot de projeção (persistência compartilhada; o compute é dono do
 // formato/conteúdo — core NÃO implementa cálculo).
@@ -248,9 +231,7 @@ model ProjectionSnapshot {
   @@unique([scope, refDate, premisesHash])
   @@unique([orgId, scope, refDate, premisesHash])
   @@index([orgId, scope])
-  @@map("projection_snapshots")
-  @@schema("finance")
-}
+  @@map("projection_snapshots")}
 
 // Plano de contas por organização (core). `code` único por org.
 model FinancialCategory {
@@ -268,9 +249,7 @@ model FinancialCategory {
 
   @@unique([orgId, code])
   @@index([orgId])
-  @@map("financial_categories")
-  @@schema("finance")
-}
+  @@map("financial_categories")}
 
 // Contas financeiras por organização (core). balanceCents: SOMENTE via
 // FinancialTransaction (baixa core). Sem escrita direta; sync não toca aqui.
@@ -290,9 +269,7 @@ model FinancialAccount {
 
   @@unique([orgId, code])
   @@index([orgId])
-  @@map("financial_accounts")
-  @@schema("finance")
-}
+  @@map("financial_accounts")}
 
 // Outbox do core (baixas: finance.receivable.received.v1,
 // finance.payable.paid.v1). Relay publica; consumidores idempotentes por
@@ -310,9 +287,7 @@ model FinanceOutbox {
   createdAt   DateTime @default(now())
 
   @@index([published])
-  @@map("finance_outbox")
-  @@schema("finance")
-}
+  @@map("finance_outbox")}
 
 // Jobs da automação financeira (despesas via Asaas Bill Payments +
 // receitas via cobrança automática). Idempotência (PROJECT.md §5):
@@ -339,9 +314,7 @@ model FinanceAutomationJob {
 
   @@index([orgId, payableId])
   @@index([orgId, receivableId])
-  @@map("finance_automation_jobs")
-  @@schema("finance")
-}
+  @@map("finance_automation_jobs")}
 
 // Notificações in-system do financeiro (sino do terminal administrativo).
 // Idempotência (PROJECT.md §5): UNIQUE(eventId) — replay não duplica.
@@ -359,7 +332,5 @@ model FinanceNotification {
 
   @@index([orgId, createdAt])
   @@index([orgId, read])
-  @@map("finance_notifications")
-  @@schema("finance")
-}
+  @@map("finance_notifications")}
 

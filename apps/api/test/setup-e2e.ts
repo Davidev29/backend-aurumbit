@@ -3,7 +3,6 @@
 // O banco da API é o SQLite único (`DATABASE_URL_SQLITE`); o arquivo é criado
 // sob demanda pelo Prisma, então o e2e não depende de serviço externo.
 process.env.DATABASE_URL_SQLITE ??= 'file:./aurumbit.db';
-process.env.DATABASE_URL ??= 'postgres://postgres:postgres@localhost:5432/postgres';
 // Cadeia common/guards (Fase 2): segredo/iss/aud de teste — nunca produção.
 process.env.JWT_SECRET ??= 'test-only-secret-min-16-chars';
 process.env.JWT_ISS ??= 'aurum-bit';

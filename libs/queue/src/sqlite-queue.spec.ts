@@ -33,8 +33,7 @@ describe('queueConnectionString', () => {
     expect(queueConnectionString({ DATABASE_URL_SQLITE: 'file:./aurumbit.db' })).toBe('file:./aurumbit.db');
   });
 
-  it('cai para as variáveis legadas e falha alto sem nenhuma', () => {
-    expect(queueConnectionString({ DATABASE_URL_QUEUE: 'file:./q.db' })).toBe('file:./q.db');
+  it('falha alto sem nenhuma URL', () => {
     expect(() => queueConnectionString({})).toThrow(/DATABASE_URL_SQLITE/);
   });
 });

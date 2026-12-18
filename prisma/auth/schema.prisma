@@ -1,13 +1,10 @@
 generator client {
   provider = "prisma-client-js"
-  previewFeatures = ["multiSchema"]
-  output   = "../../node_modules/.prisma/auth"
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL_AUTH")
-  schemas = ["auth"]
+  provider = "sqlite"
+  url      = env("DATABASE_URL_SQLITE")
 }
 
 // Fase 2 — Auth (sem negócio de licenças/pagamentos). single-DB aurumbit, schema auth.
@@ -31,9 +28,7 @@ model UserIdentity {
   consents             ConsentGrant[]
   verificationTokens   EmailVerificationToken[]
 
-  @@map("user_identities")
-  @@schema("auth")
-}
+  @@map("user_identities")}
 
 model Credential {
   id                  String    @id @default(cuid())
@@ -48,9 +43,7 @@ model Credential {
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt @default(now())
 
-  @@map("credentials")
-  @@schema("auth")
-}
+  @@map("credentials")}
 
 model AuthSession {
   id             String   @id @default(cuid())
@@ -68,9 +61,7 @@ model AuthSession {
 
   @@index([identity_id, status])
   @@index([family_id])
-  @@map("auth_sessions")
-  @@schema("auth")
-}
+  @@map("auth_sessions")}
 
 model RefreshToken {
   id          String    @id @default(cuid())
@@ -85,9 +76,7 @@ model RefreshToken {
   createdAt   DateTime  @default(now())
 
   @@index([family_id, status])
-  @@map("refresh_tokens")
-  @@schema("auth")
-}
+  @@map("refresh_tokens")}
 
 // Token opaco de verificação de e-mail (24h, hash-only, single-use).
 model EmailVerificationToken {
@@ -100,9 +89,7 @@ model EmailVerificationToken {
   createdAt   DateTime  @default(now())
 
   @@index([identity_id])
-  @@map("email_verification_tokens")
-  @@schema("auth")
-}
+  @@map("email_verification_tokens")}
 
 // Consents versionados do registro (TERMS + PRIVACY obrigatórios).
 model ConsentGrant {
@@ -114,9 +101,7 @@ model ConsentGrant {
   accepted_at DateTime @default(now())
 
   @@unique([identity_id, type, version])
-  @@map("consent_grants")
-  @@schema("auth")
-}
+  @@map("consent_grants")}
 
 // Outbox para publicação assíncrona (worker publica; a fila nunca é fonte definitiva).
 model OutboxEvent {
@@ -130,7 +115,5 @@ model OutboxEvent {
   published   Boolean  @default(false)
   createdAt   DateTime @default(now())
 
-  @@map("outbox_events")
-  @@schema("auth")
-}
+  @@map("outbox_events")}
 

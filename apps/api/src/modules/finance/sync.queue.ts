@@ -75,8 +75,8 @@ export class InMemoryFinanceSyncQueue implements FinanceSyncQueuePort {
 }
 
 /**
- * Factory do provider `FINANCE_SYNC_QUEUE_PORT`. Com `QUEUE_DRIVER=postgres`
- * (default) persiste no banco (`finance.sync`); com `memory` retorna no-op.
+ * Factory do provider `FINANCE_SYNC_QUEUE_PORT`. Com `QUEUE_DRIVER=sqlite`
+ * (default) persiste na fila (`finance.sync`); com `memory` retorna no-op.
  */
 export function createFinanceSyncQueue(): FinanceSyncQueuePort {
   if (announceQueueDriver(FINANCE_SYNC_QUEUE) === 'memory') {

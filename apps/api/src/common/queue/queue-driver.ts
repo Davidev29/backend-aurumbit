@@ -24,7 +24,6 @@ export const QUEUE_DRIVERS: readonly QueueDriver[] = ['memory', 'sqlite'];
 export function queueDriver(): QueueDriver {
   const raw = (process.env.QUEUE_DRIVER ?? '').trim().toLowerCase();
   if (raw === '') return 'sqlite';
-  if (raw === 'postgres') return 'sqlite'; // alias aceito: a fila durável é SQLite
   if (!(QUEUE_DRIVERS as readonly string[]).includes(raw)) {
     throw new Error(`QUEUE_DRIVER inválido: "${raw}" (esperado: ${QUEUE_DRIVERS.join('|')})`);
   }

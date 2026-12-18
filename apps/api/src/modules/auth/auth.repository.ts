@@ -193,7 +193,7 @@ export class InMemoryAuthRepository implements IAuthRepository {
   }
   /**
    * D2-2: espelha o `UPDATE ... SET failed_attempts = failed_attempts + 1, status =
-   * CASE WHEN failed_attempts + 1 >= max ...` do Postgres. O teste de concorrência
+   * CASE WHEN failed_attempts + 1 >= max ...` do banco. O teste de concorrência
    * depende deste double ser fiel à guarda: o read-then-write do serviço é
    * justamente o que o double NÃO pode emular (senão o teste passa no vazio).
    */

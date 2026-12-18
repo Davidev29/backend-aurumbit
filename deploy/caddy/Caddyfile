@@ -4,22 +4,18 @@
 #   https://aurumbit.com       → 127.0.0.1:3002 (portal)
 #   https://admin.aurumbit.com → 127.0.0.1:3001 (admin)
 #   https://api.aurumbit.com   → 127.0.0.1:3000 (api)
-# O override prod publica os apps SOMENTE em loopback do host
-# (`"127.0.0.1:<PORTA>:3000"`); o serviço `caddy` roda com
-# `network_mode: host` (ver deploy/docker-compose.caddy.yml), por isso os
-# upstreams abaixo usam 127.0.0.1 literalmente. NÃO trocar por nomes de
-# serviço sem remover o host-networking — dentro de bridge 127.0.0.1 é o
-# próprio container do Caddy e o proxy quebraria.
+# O Caddy roda no host e os apps escutam SOMENTE em loopback
+# (127.0.0.1:<porta>, via systemd), por isso os upstreams abaixo usam
+# 127.0.0.1 literalmente. NUNCA exponha as portas dos apps na WAN.
 #
 # Garantias automáticas do Caddy (sem diretiva extra):
 #   - HTTP (porta 80) → HTTPS (301). NUNCA servir http sem redirect.
 #   - Certificados ACME (Let's Encrypt) com renovação automática.
-#     NENHUM cert/key é commitado: o storage ACME vive no volume
-#     `caddy_data` (ver compose). NUNCA commitar certs/keys.
+#     NENHUM cert/key é commitado: o storage ACME vive em /var/lib/caddy.
+#     NUNCA commitar certs/keys.
 #
-# Validar após qualquer edição (binário ausente no Windows → via Docker):
-#   docker run --rm -v ${PWD}/deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro \
-#     caddy:2.11.4-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+# Validar após qualquer edição:
+#   caddy validate --config deploy/caddy/Caddyfile --adapter caddyfile
 
 # www → apex (301 permanente, preserva path/query).
 www.aurumbit.com {

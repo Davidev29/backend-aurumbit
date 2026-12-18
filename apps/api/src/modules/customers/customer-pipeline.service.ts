@@ -21,7 +21,7 @@ export type CustomerStage = 'PROSPECT' | 'PENDING_PAYMENT' | 'ACTIVE' | 'SUSPEND
 export interface AdminCustomerRow {
   /** `CustomerProfile.id` (projeção) — mesmo id usado nos detalhes. */
   id: string;
-  /** `AuthUserIdentity.id` (opaco; FK real no Postgres legado). */
+  /** `AuthUserIdentity.id` (opaco; FK real no schema de domínio). */
   identityId: string;
   /** Nome exibido: vem do perfil; vazio cai para a parte local do e-mail. */
   name: string;

@@ -97,7 +97,7 @@ export class InMemoryFinanceAutomationQueue implements FinanceAutomationQueuePor
   }
 }
 
-class PostgresFinanceAutomationQueue implements FinanceAutomationQueuePort {
+class SqliteFinanceAutomationQueue implements FinanceAutomationQueuePort {
   async add(
     queue: 'finance.bill-pay' | 'finance.auto-charge',
     _name: string,
@@ -110,12 +110,12 @@ class PostgresFinanceAutomationQueue implements FinanceAutomationQueuePort {
 
 /**
  * Factory do provider `FINANCE_AUTOMATION_QUEUE_PORT`. Com
- * `QUEUE_DRIVER=postgres` (default) persiste no banco; com `memory` retorna
+ * `QUEUE_DRIVER=sqlite` (default) persiste na fila; com `memory` retorna
  * no-op (inline já executou).
  */
 export function createFinanceAutomationQueue(): FinanceAutomationQueuePort {
   if (announceQueueDriver('finance.automation') === 'memory') {
     return new InMemoryFinanceAutomationQueue();
   }
-  return new PostgresFinanceAutomationQueue();
+  return new SqliteFinanceAutomationQueue();
 }

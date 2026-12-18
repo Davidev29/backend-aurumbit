@@ -1,13 +1,10 @@
 generator client {
   provider = "prisma-client-js"
-  previewFeatures = ["multiSchema"]
-  output   = "../../node_modules/.prisma/licensing"
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL_LICENSING")
-  schemas = ["licensing"]
+  provider = "sqlite"
+  url      = env("DATABASE_URL_SQLITE")
 }
 
 // Stub Fase 1 — chaves conforme PROJECT.md §2: nunca plaintext, só hash/prefixo/sufixo + encriptado p/ reemissão.
@@ -57,9 +54,7 @@ model License {
   @@index([ownerType, ownerId])
   @@index([status])
   @@index([status, expiresAt])
-  @@map("licenses")
-  @@schema("licensing")
-}
+  @@map("licenses")}
 
 model LicenseDevice {
   id         String   @id @default(cuid())
@@ -89,9 +84,7 @@ model LicenseDevice {
   updatedAt    DateTime @updatedAt @default(now())
 
   @@unique([licenseId, device_hash])
-  @@map("license_devices")
-  @@schema("licensing")
-}
+  @@map("license_devices")}
 
 model OutboxEvent {
   id          String   @id @default(cuid())
@@ -104,9 +97,7 @@ model OutboxEvent {
   published   Boolean  @default(false)
   createdAt   DateTime @default(now())
 
-  @@map("outbox_events")
-  @@schema("licensing")
-}
+  @@map("outbox_events")}
 
 // Promoção comercial (bonificação ou desconto) com rastreio de influenciador/comissão.
 model Promotion {
@@ -138,9 +129,7 @@ model Promotion {
   activations PromotionActivation[]
 
   @@index([productId, status])
-  @@map("promotions")
-  @@schema("licensing")
-}
+  @@map("promotions")}
 
 model PromotionActivation {
   id             String   @id @default(cuid())
@@ -159,7 +148,5 @@ model PromotionActivation {
 
   @@index([promotionId])
   @@index([customerId])
-  @@map("promotion_activations")
-  @@schema("licensing")
-}
+  @@map("promotion_activations")}
 

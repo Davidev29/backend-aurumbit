@@ -1,13 +1,10 @@
 generator client {
   provider = "prisma-client-js"
-  previewFeatures = ["multiSchema"]
-  output   = "../../node_modules/.prisma/products"
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL_PRODUCTS")
-  schemas = ["products"]
+  provider = "sqlite"
+  url      = env("DATABASE_URL_SQLITE")
 }
 
 // Fase 2 — Products base (sem Licensing devices/offline-token, sem Billing/Asaas).
@@ -48,9 +45,7 @@ model Product {
   plans    ProductPlan[]
   images   ProductImage[]
 
-  @@map("products")
-  @@schema("products")
-}
+  @@map("products")}
 
 model ProductVersion {
   id        String   @id @default(cuid())
@@ -61,9 +56,7 @@ model ProductVersion {
   createdAt DateTime @default(now())
 
   @@unique([productId, version])
-  @@map("product_versions")
-  @@schema("products")
-}
+  @@map("product_versions")}
 
 // Capacidade concedível. kind: BOOLEAN (liga/desliga) | QUOTA (renovável,
 // ex.: assentos) | LIMIT (teto, ex.: req/min). Valor concreto vai em
@@ -83,9 +76,7 @@ model Feature {
 
   plans PlanFeature[]
 
-  @@map("features")
-  @@schema("products")
-}
+  @@map("features")}
 
 // Linha de catálogo. priceCents é IMUTÁVEL por contrato de aplicação
 // (sem endpoint de update; só create + archive).
@@ -111,9 +102,7 @@ model ProductPlan {
   @@unique([code, validFrom])
   @@index([productId, status])
   @@index([status, validFrom])
-  @@map("product_plans")
-  @@schema("products")
-}
+  @@map("product_plans")}
 
 // PK composta plan+feature. value: QUOTA/LIMIT = quantidade ("5");
 // BOOLEAN = "true"/"false". Ausência da linha = feature não incluída.
@@ -126,9 +115,7 @@ model PlanFeature {
   createdAt DateTime    @default(now())
 
   @@id([planId, featureId])
-  @@map("plan_features")
-  @@schema("products")
-}
+  @@map("plan_features")}
 
 // Galeria em disco (VPS): metadados no PG, bytes em PRODUCT_IMAGES_DIR
 // (default <cwd>/data/product-images; NUNCA dentro do repo).
@@ -144,9 +131,7 @@ model ProductImage {
   createdAt    DateTime @default(now()) @map("created_at")
 
   @@index([productId])
-  @@map("product_images")
-  @@schema("products")
-}
+  @@map("product_images")}
 
 model OutboxEvent {
   id          String   @id @default(cuid())
@@ -159,7 +144,5 @@ model OutboxEvent {
   published   Boolean  @default(false)
   createdAt   DateTime @default(now())
 
-  @@map("outbox_events")
-  @@schema("products")
-}
+  @@map("outbox_events")}
 

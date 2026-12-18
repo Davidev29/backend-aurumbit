@@ -20,9 +20,8 @@ import type {
   OutboxRecord,
 } from './customers.types';
 
-// TODO(Fase 2 fiação): trocar este store em memória pelo PrismaClient do DB
-// customers (DATABASE_URL_CUSTOMERS). Assinaturas do serviço já espelham as
-// entidades do schema; a troca é interna, sem mudar o controller.
+// Persistência em memória por processo. As assinaturas do serviço espelham as
+// entidades do schema; a troca pelo PrismaService é interna, sem mudar o controller.
 
 function now(): Date {
   return new Date();

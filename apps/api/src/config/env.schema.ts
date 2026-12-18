@@ -3,11 +3,8 @@ import { z } from 'zod';
 // Schema fail-fast carregado via ConfigModule (validate). Throw = boot aborta.
 // JWT_* (Fase 2, cadeia common/guards): defaults espelham `.env.example`.
 //
-// Banco consolidado (E2/E3): UM database `aurumbit`, 1 role por domínio via
-// PgBouncer. As 9 DATABASE_URL_* são OBRIGATÓRIAS em produção e opcionais em
-// dev/test (superRefine abaixo) — em dev os pools fazem fallback/disable
-// quando ausentes. Leitores (FINANCE_REPORTS/AUDIT_READ) e MIGRATOR_DATABASE_URL
-// são sempre opcionais: o migrator nunca é lido pelo app (só pelo one-shot).
+// Dados: UM arquivo SQLite (`DATABASE_URL_SQLITE`), banco e fila no mesmo
+// arquivo. Não há URLs por domínio nem pooler.
 /**
  * D2-4: segredos PLACEHOLDER não podem virar segredo real.
  *
@@ -56,18 +53,8 @@ const envSchema = z
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().positive().default(3000),
     CORS_ORIGINS: z.string().default('http://localhost:3001'),
-    DATABASE_URL: z.string().url('DATABASE_URL deve ser uma URL válida'),
-    // Fallback de URL da fila (ver QUEUE_DRIVER acima).
-    // Ausente = usa DATABASE_URL (dev). Nunca é lida pelo app fora da fila.
-    DATABASE_URL_QUEUE: z.string().url().optional(),
-    // Bancos por domínio (pools PG leem `process.env` direto; o schema precisa
-    // declarar p/ o ConfigModule repassar — zod remove chaves desconhecidas).
-
-    // Leitores só-SELECT (E2/E3): opcionais; ausentes = recursos que os usam
-    // respondem degradado (mesmo padrão dos pools por domínio em dev).
-    // DDL dos 9 schemas (migrate one-shot, direto no Postgres, sem PgBouncer).
-    // Opcional e NUNCA lido pelo app em runtime.
-    MIGRATOR_DATABASE_URL: z.string().url().optional(),
+    // Banco SQLite único (a fila usa o mesmo arquivo; ver QUEUE_DRIVER acima).
+    DATABASE_URL_SQLITE: z.string().min(1),
     // Galeria da VPS (lida via `process.env` no serviço de imagens).
     PRODUCT_IMAGES_DIR: z.string().min(1).optional(),
     // Master key de licenças (E2/E3; E8 migra o uso): SÓ o caminho do arquivo
@@ -112,12 +99,12 @@ const envSchema = z
     OPENAPI_SPEC_PATH: z.string().min(1).optional(),
     // Driver das filas da API. `sqlite` (default) = fila durável no arquivo
     // SQLite (`@aurum-bit/queue`); `memory` = in-memory, só testes/dev (o boot
-    // registra ERROR se usado em produção). `postgres` é aceito como legado.
+    // registra ERROR se usado em produção).
     QUEUE_DRIVER: z
       .string()
       .optional()
       .transform((v) => v?.trim().toLowerCase())
-      .refine((v) => v === undefined || ['memory', 'sqlite', 'postgres'].includes(v), {
+      .refine((v) => v === undefined || ['memory', 'sqlite'].includes(v), {
         message: 'QUEUE_DRIVER deve ser memory|sqlite',
       }),
   })

@@ -1,13 +1,10 @@
 generator client {
   provider = "prisma-client-js"
-  previewFeatures = ["multiSchema"]
-  output   = "../../node_modules/.prisma/billing"
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL_BILLING")
-  schemas = ["billing"]
+  provider = "sqlite"
+  url      = env("DATABASE_URL_SQLITE")
 }
 
 // Fase 4 — Billing core (PROJECT.md §5, REQUIREMENTS.md §3).
@@ -35,9 +32,7 @@ model Customer {
   subscriptions Subscription[]
   invoices      Invoice[]
 
-  @@map("customers")
-  @@schema("billing")
-}
+  @@map("customers")}
 
 // DRAFT → ACTIVE → PAST_DUE ↔ ... → CANCELLED | EXPIRED.
 // Transições validadas por assertTransition (billing-transitions.ts);
@@ -62,9 +57,7 @@ model Subscription {
 
   @@index([customerId])
   @@index([status])
-  @@map("subscriptions")
-  @@schema("billing")
-}
+  @@map("subscriptions")}
 
 // number INV-AAAA-NNNNNN UNIQUE. orderId UNIQUE NULL = idempotência
 // natural de criação via pedido. Valores em centavos.
@@ -99,9 +92,7 @@ model Invoice {
 
   @@index([customerId])
   @@index([status])
-  @@map("invoices")
-  @@schema("billing")
-}
+  @@map("invoices")}
 
 // Stub Fase 1 preservado (provider/externalId/customerId/amountCents/
 // status/createdAt/updatedAt + UNIQUE(provider, externalId)).
@@ -131,9 +122,7 @@ model Payment {
   @@unique([provider, externalId])
   @@index([invoiceId])
   @@index([status])
-  @@map("payments")
-  @@schema("billing")
-}
+  @@map("payments")}
 
 // REQUESTED → PROCESSING → COMPLETED | FAILED (FAILED retry → REQUESTED).
 model Refund {
@@ -151,9 +140,7 @@ model Refund {
 
   @@unique([provider, externalId])
   @@index([paymentId])
-  @@map("refunds")
-  @@schema("billing")
-}
+  @@map("refunds")}
 
 // Stub Fase 1 preservado (provider/externalId/status/payload/createdAt
 // + UNIQUE(provider, externalId)). Fase 4 (aditivo): type, signature e
@@ -173,9 +160,7 @@ model WebhookReceipt {
 
   @@unique([provider, externalId])
   @@index([status])
-  @@map("webhook_receipts")
-  @@schema("billing")
-}
+  @@map("webhook_receipts")}
 
 model OutboxEvent {
   id          String   @id @default(cuid())
@@ -188,7 +173,5 @@ model OutboxEvent {
   published   Boolean  @default(false)
   createdAt   DateTime @default(now())
 
-  @@map("outbox_events")
-  @@schema("billing")
-}
+  @@map("outbox_events")}
 

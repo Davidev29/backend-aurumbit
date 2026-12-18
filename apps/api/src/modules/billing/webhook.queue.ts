@@ -78,8 +78,8 @@ export class InMemoryWebhookQueue implements WebhookQueuePort {
 }
 
 /**
- * Factory do provider `WEBHOOK_QUEUE`. Com `QUEUE_DRIVER=postgres` (default)
- * persiste no schema `queue` do próprio banco (`billing.webhook.apply`); com
+ * Factory do provider `WEBHOOK_QUEUE`. Com `QUEUE_DRIVER=sqlite` (default)
+ * persiste na fila do próprio banco (`billing.webhook.apply`); com
  * `memory` retorna no-op — o controller continua 200 (PROJECT.md §5:
  * ack <2s, nunca bloqueia; falha de fila é logada e engolida).
  */

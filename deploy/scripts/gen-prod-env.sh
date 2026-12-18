@@ -11,7 +11,7 @@
 #   - Gera com `openssl rand -hex` (fallback: node crypto) e aplica `chmod 600`.
 #   - NÃO imprime segredos no stdout (só o checklist pós-geração, sem valores).
 #   - A master key vai p/ ARQUIVO 0600 separado (nunca como valor no .env):
-#     o `.env` carrega só LICENSE_MASTER_KEY_PATH=/run/secrets/license-master-key.
+#     o `.env` carrega só LICENSE_MASTER_KEY_PATH=/etc/aurum/license-master-key.
 #   - NÃO commita nada; os gerados estão no `.gitignore`.
 set -euo pipefail
 
@@ -47,17 +47,6 @@ rand_hex() {
   fi
 }
 
-rand_b64() {
-  # $1 = nº de bytes. Para a senha do Postgres (caracteres URL-safe p/ DSN:
-  # hex evita `@`, `/`, `+` que quebrariam as DATABASE_URL_*).
-  local n="$1"
-  if command -v openssl >/dev/null 2>&1; then
-    openssl rand -hex "$n"
-  else
-    node -e "console.log(require('crypto').randomBytes($n).toString('hex'))"
-  fi
-}
-
 if [ -e "$OUT" ] && [ "$FORCE" -ne 1 ]; then
   echo "ERRO: '$OUT' já existe. Recusando sobrescrever sem --force." >&2
   echo "Dica: revise o arquivo existente ou apague-o conscientemente e rode de novo." >&2
@@ -74,30 +63,11 @@ case "$(basename "$OUT")" in
   .env) echo "ERRO: recusando gerar diretamente sobre '.env' sem --force." >&2; exit 1 ;;
 esac
 
-PG_PASS="$(rand_b64 24)"        # 48 hex chars, URL-safe p/ DSNs (superuser `aurum`)
-PG_USER="aurum"
-PG_DB="aurumbit"
-# 1 senha por role (E2/E3: hex URL-safe — init-consolidated.sql + DSNs exigem).
-MIGRATOR_PASSWORD="$(rand_b64 24)"
-APP_AUTH_PASSWORD="$(rand_b64 24)"
-APP_CUSTOMERS_PASSWORD="$(rand_b64 24)"
-APP_PRODUCTS_PASSWORD="$(rand_b64 24)"
-APP_ACCESS_PASSWORD="$(rand_b64 24)"
-APP_LICENSING_PASSWORD="$(rand_b64 24)"
-APP_BILLING_PASSWORD="$(rand_b64 24)"
-APP_FINANCE_PASSWORD="$(rand_b64 24)"
-APP_AUDIT_APPEND_PASSWORD="$(rand_b64 24)"
-APP_COMMUNICATIONS_PASSWORD="$(rand_b64 24)"
-APP_FINANCE_REPORTS_PASSWORD="$(rand_b64 24)"
-APP_AUDIT_READ_PASSWORD="$(rand_b64 24)"
-APP_QUEUE_PASSWORD="$(rand_b64 24)"
 INTERNAL_WEBHOOK_KEY="$(rand_hex 32)"     # 64 hex
 INTERNAL_PROJECTION_KEY="$(rand_hex 32)"  # 64 hex
 JWT_SECRET="$(rand_hex 32)"               # 64 hex (>= 16 chars exigidos)
 # Chave DEDICADA do segredo TOTP (D2-3): obrigatória em produção — sem ela o
-# `env.schema.ts` aborta o boot (crash-loop com `restart: unless-stopped`).
-# 64 hex: nunca casa com as regex de placeholder do schema (nenhum prefixo de
-# placeholder é só-hex) e passa o piso de 32 chars.
+# `env.schema.ts` aborta o boot. 64 hex: nunca casa com as regex de placeholder.
 MFA_ENC_KEY="$(rand_hex 32)"              # 64 hex
 
 # Master key de licenças (AES-256): 64 hex SEM newline, só no arquivo 0600.
@@ -117,7 +87,7 @@ trap 'rm -f "$TMP" "$KEY_TMP"' EXIT
 
 cat > "$TMP" <<EOF
 # .env.prod.new — GERADO em $(date -u +%Y-%m-%dT%H:%M:%SZ) por deploy/scripts/gen-prod-env.sh
-# Banco consolidado 'aurumbit' (E2/E3): 1 senha por role + URLs por domínio.
+# Runtime SQLite único (banco + fila no mesmo arquivo).
 # COMPLETE os TROCAR_* no cofre (Asaas/Resend) antes de renomear para .env.prod.
 # chmod 600 aplicado. NUNCA commitar. Cópia cifrada off-VPS obrigatória
 # (ver docs/RUNBOOKS/env-prod.md) — INCLUINDO a master key de licenças.
@@ -126,27 +96,9 @@ NODE_ENV=production
 PORT=3000
 LOG_LEVEL=info
 
-POSTGRES_USER=${PG_USER}
-POSTGRES_PASSWORD=${PG_PASS}
-POSTGRES_DB=${PG_DB}
-
-MIGRATOR_PASSWORD=${MIGRATOR_PASSWORD}
-APP_AUTH_PASSWORD=${APP_AUTH_PASSWORD}
-APP_CUSTOMERS_PASSWORD=${APP_CUSTOMERS_PASSWORD}
-APP_PRODUCTS_PASSWORD=${APP_PRODUCTS_PASSWORD}
-APP_ACCESS_PASSWORD=${APP_ACCESS_PASSWORD}
-APP_LICENSING_PASSWORD=${APP_LICENSING_PASSWORD}
-APP_BILLING_PASSWORD=${APP_BILLING_PASSWORD}
-APP_FINANCE_PASSWORD=${APP_FINANCE_PASSWORD}
-APP_AUDIT_APPEND_PASSWORD=${APP_AUDIT_APPEND_PASSWORD}
-APP_COMMUNICATIONS_PASSWORD=${APP_COMMUNICATIONS_PASSWORD}
-APP_FINANCE_REPORTS_PASSWORD=${APP_FINANCE_REPORTS_PASSWORD}
-APP_AUDIT_READ_PASSWORD=${APP_AUDIT_READ_PASSWORD}
-APP_QUEUE_PASSWORD=${APP_QUEUE_PASSWORD}
-
-DATABASE_URL_QUEUE=postgresql://app_queue:${APP_QUEUE_PASSWORD}@localhost:5432/aurumbit?schema=queue&connection_limit=10
-MIGRATOR_DATABASE_URL=postgresql://migrator:${MIGRATOR_PASSWORD}@localhost:5432/aurumbit
-DATABASE_URL=postgresql://app_auth:${APP_AUTH_PASSWORD}@localhost:6432/aurumbit?schema=auth&pgbouncer=true&connection_limit=20
+# Banco + fila (SQLite único). O diretório é o ReadWritePaths das units systemd.
+DATABASE_URL_SQLITE=file:/var/lib/aurum/aurumbit.db
+QUEUE_DRIVER=sqlite
 
 JWT_SECRET=${JWT_SECRET}
 JWT_ISS=aurum-bit
@@ -173,7 +125,7 @@ INTERNAL_WEBHOOK_KEY=${INTERNAL_WEBHOOK_KEY}
 INTERNAL_PROJECTION_KEY=${INTERNAL_PROJECTION_KEY}
 
 # Master key de licenças: SÓ o caminho (o valor está no arquivo 0600 gerado junto).
-LICENSE_MASTER_KEY_PATH=/run/secrets/license-master-key
+LICENSE_MASTER_KEY_PATH=/etc/aurum/license-master-key
 # LICENSE_MASTER_KEY_PREVIOUS_PATH=
 # REMOVIDO (E8): LICENSE_KEY_ENC_KEY — não recriar.
 
@@ -184,12 +136,10 @@ ASAAS_WEBHOOK_SECRET=TROCAR_ASAAS_WEBHOOK_SECRET_PROD
 
 RESEND_API_KEY=TROCAR_RESEND_API_KEY_PROD_DO_COFRE
 RESEND_FROM=no-reply@aurumbit.com
-# ATENÇÃO: RESEND_* não envia nada por si só hoje (relay do outbox stub em
-# apps/workers) — ver docs/RUNBOOK-email.md antes de anunciar transacional.
 
 NEXT_PUBLIC_API_URL=https://api.aurumbit.com
 NEXT_PUBLIC_SITE_URL=https://aurumbit.com
-API_INTERNAL_URL=http://api:3000
+API_INTERNAL_URL=http://127.0.0.1:3000
 # ADMIN_DEV_OPEN: AUSENTE EM PROD — nunca adicionar (incidente se existir).
 
 OTEL_SERVICE_NAME=aurum-api
@@ -204,13 +154,11 @@ echo "OK: gerado '$OUT' + master key '$KEY_OUT' (chmod 600). Nenhum segredo impr
 echo ""
 echo "CHECKLIST PÓS-GERAÇÃO (obrigatório antes do primeiro boot prod):"
 echo "  [ ] 1. Completar TROCAR_* (Asaas PROD + Resend PROD) via cofre — nunca em chat/log."
-echo "  [ ] 2. CHECKPOINT DA CHAVE: incluir '$KEY_OUT' no backup cifrado (T5)"
+echo "  [ ] 2. CHECKPOINT DA CHAVE: incluir '$KEY_OUT' no backup cifrado"
 echo "         E guardar cópia cifrada OFF-VPS (ex. gpg -c + rclone) ANTES de emitir"
 echo "         a primeira licença real. Perder a master key = licenças indecifráveis."
-echo "  [ ] 3. Renomear para .env.prod e a key .new p/ final (chmod 600 mantidos);"
-echo "         NUNCA commitar. Materializar deploy/pgbouncer/userlist.txt com as"
-echo "         MESMAS senhas: ENV_FILE=/srv/aurum/.env.prod bash deploy/scripts/pgbouncer-userlist.sh"
-echo "         (o PgBouncer lê como uid postgres — o script já gera 0644)."
+echo "  [ ] 3. Instalar o env em /etc/aurum/api.env (chmod 600, dono aurum) e a"
+echo "         master key em /etc/aurum/license-master-key (chmod 600)."
 echo "  [ ] 4. Confirmar ADMIN_DEV_OPEN ausente no arquivo final."
-echo "  [ ] 5. Rebuild das imagens portal/admin APÓS fixar NEXT_PUBLIC_* (assam no build)."
+echo "  [ ] 5. Rebuild do portal/admin APÓS fixar NEXT_PUBLIC_* (assam no build)."
 echo "  [ ] 6. Boot: sem fail-fast; reveal deixa de dar 409; gitleaks limpo."

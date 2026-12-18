@@ -20,8 +20,7 @@
     "test:e2e": "npm --prefix apps/api run test:e2e",
     "knowledge:build": "node docs/knowledge/build.js",
     "knowledge:ask": "node docs/knowledge/query.js",
-    "migrate:all": "bash deploy/scripts/migrate-all.sh",
-    "seed:all": "bash deploy/scripts/seed-all.sh"
+    "seed:prod": "node deploy/scripts/seed-prod.mjs"
   },
   "devDependencies": {
     "@next/eslint-plugin-next": "14.2.35",

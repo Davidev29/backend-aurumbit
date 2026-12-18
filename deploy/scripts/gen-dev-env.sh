@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 # deploy/scripts/gen-dev-env.sh — completo o `.env` de DEV/CI com segredos reais.
 #
-# Por que existe (T0-8 do CORRECTION-PLAN-02): o `env.schema.ts` (D2-4) rejeita
-# placeholders em QUALQUER ambiente (`^trocar`, `change-me`, ...). O fluxo
-# documentado — `cp .env.example .env` + `docker compose up` — passou a deixar a
-# API em crash-loop (`Env inválida (fail-fast): JWT_SECRET ... MFA_ENC_KEY ...`),
-# e era exatamente isso que quebrava o job `e2e-compose-efemero` do CI desde o
-# fix D2-4: o compose sobe, o `/health/ready` nunca fica ok.
+# Por que existe: o `env.schema.ts` rejeita placeholders em QUALQUER ambiente
+# (`^trocar`, `change-me`, ...). Depois de `cp .env.example .env`, a API fica em
+# crash-loop (`Env inválida (fail-fast): JWT_SECRET ... MFA_ENC_KEY ...`) até
+# este script gerar os dois segredos.
 #
 # Uso:
 #   bash deploy/scripts/gen-dev-env.sh [--env-file <arquivo>]
