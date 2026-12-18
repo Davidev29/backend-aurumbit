@@ -203,7 +203,7 @@ describe('planRevocationCascade (puro)', () => {
   });
 });
 
-// --- Fake infra p/ testes de serviço (sem PG/Redis) ---
+// --- Fake infra p/ testes de serviço (sem banco externo) ---
 
 function makeFakeDb(overrides: { infoSchemaRows?: Array<Record<string, unknown>> } = {}): SqlRunner & {
   calls: Array<{ sql: string; params?: unknown[] }>;

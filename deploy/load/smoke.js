@@ -3,7 +3,7 @@
 // Portável p/ k6 depois (ver bloco K6_* no fim): mesma matriz de checagens.
 //
 // Alvos (docs/SLOs.md):
-// - check-access p99 < 50ms (local, sem DB externo; com PG/Redis considerar SLO de staging)
+// - check-access p99 < 50ms (local, sem banco externo; em staging considerar o SLO)
 // - webhook Asaas ack < 2s (só path de recepção: valida + persiste RECEIVED + 200)
 // - /metrics contém as séries Fase 6
 //
@@ -34,7 +34,7 @@ const REQUIRED_METRICS = [
   'http_requests_total',
   'http_request_duration_seconds',
   'outbox_lag_seconds',
-  'bullmq_dlq_depth',
+  'queue_dlq_depth',
   'billing_recon_total',
   'finance_projection_total',
   'retention_runs_total',
@@ -69,7 +69,7 @@ async function main() {
     rec('live', 'FAIL', String(e?.message ?? e));
   }
 
-  // 2. Readiness (pode ser 503 sem PG/Redis — reporta, não falha sozinho)
+  // 2. Readiness (pode ser 503 sem banco disponível — reporta, não falha sozinho)
   try {
     const { res } = await timedFetch(`${BASE}/health/ready`);
     rec('ready', res.ok ? 'PASS' : 'SKIP', `HTTP ${res.status}`);

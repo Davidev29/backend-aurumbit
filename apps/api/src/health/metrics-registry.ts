@@ -166,7 +166,7 @@ export function metricsExposition(): string {
       ...outboxLagSeconds.samples('outbox_lag_seconds'),
     ].join('\n'),
     [
-      help('queue_dlq_depth', 'Mensagens na DLQ por fila BullMQ.', 'gauge'),
+      help('queue_dlq_depth', 'Mensagens na DLQ por fila.', 'gauge'),
       ...queueDlqDepth.samples('queue_dlq_depth'),
     ].join('\n'),
     [

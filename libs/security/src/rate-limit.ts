@@ -6,7 +6,7 @@
  * - devicePoll 120/min por IP (polling do app instalado: validate + offline-token,
  *   públicos no modo chave — ver global-rate-limit.guard `devicePoll`)
  * Exporta presets agnósticos (p/ `@nestjs/throttler` ou `express-rate-limit`)
- * + um token-bucket em memória p/ workers/scripts Fase 1 sem Redis.
+ * + um token-bucket em memória p/ workers/scripts.
  */
 
 export interface RateLimitPreset {
@@ -48,7 +48,7 @@ export function toThrottler(name: RateLimitKey) {
   return { name, ttl: Math.floor(p.windowMs / 1000), limit: p.limit };
 }
 
-/** Token-bucket em memória (Fase 1: smoke/workers sem Redis). Produção usa Redis (Fase 6). */
+/** Token-bucket em memória (smoke/workers). */
 export class MemoryBucket {
   private hits = new Map<string, number[]>();
   constructor(private now: () => number = Date.now) {}

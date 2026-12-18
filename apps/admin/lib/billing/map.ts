@@ -8,7 +8,7 @@ import type {
 } from "../types";
 
 /**
- * Mapeamento Nest (billing PG, camelCase, centavos) → views do Admin.
+ * Mapeamento Nest (billing, camelCase, centavos) → views do Admin.
  * Regras honestas:
  * - centavos ÷ 100; `provider` fixo ASAAS (sandbox-first, único provider);
  * - `correlationId` sintético estável (`inv:`/`sub:`/`pay:` + id) até o

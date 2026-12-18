@@ -1,18 +1,18 @@
 /**
  * Fila `finance.sync` (Fase 5, PROJECT.md §5).
  * - Produtor (fan-out billing→finance, relay): `jobId = eventId`
- *   (dedupe BullMQ; replay do mesmo evento não duplica lançamento).
+ *   (dedupe da fila; replay do mesmo evento não duplica lançamento).
  * - Consumidor: `apps/workers/src/queues/finance.sync.ts` → aplica via
  *   endpoint interno `POST /v1/finance/internal/sync`; retry exponencial
  *   5x + DLQ `finance.dlq` (replay manual preserva o eventId).
  * Driver de fila explícito (`common/queue/queue-driver.ts`, achado N1): com
- * `QUEUE_DRIVER=bullmq` a Queue é real; com `memory` (default) a fila é
- * in-memory e o driver é REGISTRADO no boot — nunca mais degradação silenciosa.
- * Em qualquer caso o relay NUNCA depende do Redis.
+ * `QUEUE_DRIVER=sqlite` a fila é durável; com `memory` (default em testes)
+ * a fila é in-memory e o driver é REGISTRADO no boot — nunca mais degradação
+ * silenciosa.
  */
 
 import { z } from 'zod';
-import { announceQueueDriver, PostgresJobQueue } from '../../common/queue/queue-driver';
+import { announceQueueDriver, SqliteJobQueue } from '../../common/queue/queue-driver';
 
 export const FINANCE_SYNC_QUEUE = 'finance.sync';
 export const FINANCE_DLQ = 'finance.dlq';
@@ -61,7 +61,7 @@ export interface FinanceSyncQueuePort {
 
 export const FINANCE_SYNC_QUEUE_PORT = 'FINANCE_SYNC_QUEUE';
 
-/** No-op p/ testes/dev sem Redis (relay persiste; reconciliação cobre). */
+/** No-op p/ testes/dev sem fila (relay persiste; reconciliação cobre). */
 export class InMemoryFinanceSyncQueue implements FinanceSyncQueuePort {
   readonly added: Array<{ name: string; data: FinanceSyncJobData; opts: unknown }> = [];
   async add(
@@ -82,5 +82,5 @@ export function createFinanceSyncQueue(): FinanceSyncQueuePort {
   if (announceQueueDriver(FINANCE_SYNC_QUEUE) === 'memory') {
     return new InMemoryFinanceSyncQueue();
   }
-  return new PostgresJobQueue<FinanceSyncJobData>(FINANCE_SYNC_QUEUE);
+  return new SqliteJobQueue<FinanceSyncJobData>(FINANCE_SYNC_QUEUE);
 }

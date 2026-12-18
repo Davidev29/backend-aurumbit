@@ -34,7 +34,7 @@ export class AdminQueuesController {
         { name: 'comm.email.send', dlq: 'comm.dlq' },
       ],
       // TODO(Fase 6+): plugar Bull Board (`@bull-board/api` + `ExpressAdapter`)
-      // neste path atrás do mesmo `AdminStubGuard`; expor `bullmq_dlq_depth`
+      // neste path atrás do mesmo `AdminStubGuard`; expor `queue_dlq_depth`
       // via `setDlqDepth()` no tick do relay (ver libs/observability metrics).
       bullBoard: 'TODO — dep @bull-board/* adiada (pesada); este stub preserva path+auth',
       alerts: 'TODO — DLQ>0 → Slack/Pager (ver deploy/obs/alerts.yaml)',

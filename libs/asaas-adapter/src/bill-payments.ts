@@ -71,12 +71,12 @@ export function resolveBillSchedule(input: {
   return { immediate: false, scheduleDate: wanted };
 }
 
-/** `jobId` BullMQ p/ bill-pay: sempre a chave de idempotência (PROJECT.md §5). */
+/** `jobId` da fila p/ bill-pay: sempre a chave de idempotência (PROJECT.md §5). */
 export function jobIdForBillPay(idempotencyKey: string): string {
   return `finance:bill-pay:${idempotencyKey}`;
 }
 
-/** `jobId` BullMQ p/ cobrança automática de recebível. */
+/** `jobId` da fila p/ cobrança automática de recebível. */
 export function jobIdForAutoCharge(idempotencyKey: string): string {
   return `finance:auto-charge:${idempotencyKey}`;
 }

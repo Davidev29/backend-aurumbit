@@ -96,7 +96,7 @@ function withEffectiveStatus(customer: CustomerDetail): CustomerDetail {
 /* Cada ação gera 1 trilha primária + N secundárias ligadas pelo mesmo  */
 /* `correlationId`, visíveis em Acessos > Logs. Mapa de efeitos:        */
 /* - access: entitlement SUSPEND/RESUME (check nega em ~60s de cache);  */
-/* - licensing: suspend espelha entitlements + invalida Redis;         */
+/* - licensing: suspend espelha entitlements + invalida cache;         */
 /* - billing: SÓ suspend/cancel de subscription cessa cobrança futura  */
 /*   (CANCEL é terminal — bloqueio usa SUSPEND reversível, nunca CANCEL);*/
 /* - finance: sync invalida projeção; cortesia/bloqueio NÃO baixam     */

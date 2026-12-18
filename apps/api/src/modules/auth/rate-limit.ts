@@ -22,7 +22,7 @@ export const RATE_LIMIT_META = 'auth:rate-limit';
 /** @RateLimit('login') — aplica o preset ao endpoint. Chave = IP + identificador (nunca só IP). */
 export const RateLimit = (preset: AuthRateLimitKey) => SetMetadata(RATE_LIMIT_META, preset);
 
-/** Token-bucket em memória (mesma semântica de libs/security MemoryBucket). Produção usa Redis. */
+/** Token-bucket em memória (mesma semântica de libs/security MemoryBucket). */
 export class MemoryBucket {
   private hits = new Map<string, number[]>();
   constructor(private now: () => number = Date.now) {}

@@ -46,7 +46,7 @@ export function applyJobOptions(eventId: string): {
   };
 }
 
-/** jobId BullMQ p/ evento: sempre o eventId (PROJECT.md §5). */
+/** jobId da fila p/ evento: sempre o eventId (PROJECT.md §5). */
 export function jobIdForEvent(eventId: string): string {
   return eventId;
 }

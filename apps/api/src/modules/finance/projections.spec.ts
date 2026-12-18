@@ -1,7 +1,7 @@
 /**
  * Projeções financeiras — testes (Fase 5):
  * cálculo com fixtures + cache hit/miss + caminho 202 + guard.
- * Sem banco, sem Redis (tudo em memória).
+ * Sem banco externo (tudo em memória).
  */
 
 import { ForbiddenException } from '@nestjs/common';

@@ -21,7 +21,7 @@
       "id": 2,
       "title": "DLQ comm.email.send",
       "type": "stat",
-      "targets": [{ "expr": "bullmq_dlq_depth{queue=~\"comm.*\"}", "legendFormat": "{{queue}}" }]
+      "targets": [{ "expr": "queue_dlq_depth{queue=~\"comm.*\"}", "legendFormat": "{{queue}}" }]
     },
     {
       "id": 3,

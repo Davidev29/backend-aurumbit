@@ -1,7 +1,7 @@
 // Consumidor `finance.projection.compute` + ticker de invalidação (Fase 5).
 // - Fila `finance.projection.compute` (lado API/produtor em
 //   `apps/api/src/modules/finance/projections.queue.ts`): `jobId =
-//   scope:ref:hash` na produção (dedupe BullMQ; polling do 202 por jobId).
+//   scope:ref:hash` na produção (dedupe da fila; polling do 202 por jobId).
 // - Envelope inválido → DLQ direto (poison; retry não ajuda).
 // - Aplica via `POST /v1/finance/projections/internal/compute`
 //   (`x-internal-key`); a API faz upsert idempotente do snapshot, então o

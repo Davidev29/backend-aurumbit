@@ -9,7 +9,7 @@ import { CORRELATION_HEADER } from "./logger.js";
  * ```
  * HTTP (x-correlation-id)
  *   → Outbox (`email_messages.correlationId` / envelope.correlationId)
- *   → BullMQ job (`job.data.correlationId`, `jobId = eventId`)
+ *   → job da fila (`job.data.correlationId`, `jobId = eventId`)
  *   → Resend (`idempotencyKey = eventId`, tag/header de correlação)
  *   → Audit (`metadata.correlationId` — allowlist em audit-record.ts)
  * ```
@@ -51,7 +51,7 @@ export function propagateCorrelation<T extends CorrelationCarrier>(
   return { ...to, correlationId: id };
 }
 
-/** Monta o job BullMQ preservando `correlationId` (`jobId = eventId`). */
+/** Monta o job da fila preservando `correlationId` (`jobId = eventId`). */
 export function toBullMqJob<T extends { eventId: string } & CorrelationCarrier>(
   envelope: T,
 ): { jobId: string; data: T } {

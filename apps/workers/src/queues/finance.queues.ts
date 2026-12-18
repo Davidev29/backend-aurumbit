@@ -1,6 +1,6 @@
 // Filas do domínio finance (Fase 5). Convenções PROJECT.md §5:
 // - `finance.sync`: `jobId = eventId` (envelope do outbox billing).
-// - `finance.projection.compute`: `jobId = scope:ref:hash` (dedupe BullMQ;
+// - `finance.projection.compute`: `jobId = scope:ref:hash` (dedupe da fila;
 //   polling do 202 `GET /v1/finance/projections/jobs/:jobId`).
 // - Retry exponencial 5x + DLQ `finance.dlq` (replay manual preserva o id).
 // - Workers nunca escrevem PG direto: aplicam via endpoints internos da
@@ -51,7 +51,7 @@ export function projectionJobOptions(jobId: string): ReturnType<typeof jobOption
   return jobOptions(jobId);
 }
 
-/** jobId BullMQ p/ projeção: sempre `scope:ref:hash` (PROJECT.md §5). */
+/** jobId da fila p/ projeção: sempre `scope:ref:hash` (PROJECT.md §5). */
 export function jobIdForProjection(scope: string, refDate: string, premisesHash: string): string {
   return `${scope}:${refDate}:${premisesHash}`;
 }

@@ -10,10 +10,10 @@ import {
 import { BILLING_POOL } from './billing-pool.provider';
 import { Pool } from 'pg';
 
-// Relay billing (Fase 4). Drena `billing.outbox_events` → BullMQ com
+// Relay billing (Fase 4). Drena `billing.outbox_events` → fila com
 // `jobId = eventId`; marca `published` após enfileirar. Outros domínios usam o
 // mesmo helper `relayOutboxBatch` com o próprio Pool (ver OUTBOX_RELAY_DOMAINS).
-// Fila real (BullMQ) é injetada no boot; sem Redis o tick é no-op registrado.
+// A fila real é injetada no boot; sem fila disponível o tick é no-op registrado.
 // Purge 30d: TODO job agendado — ver `buildPurgeSql` + RUNBOOK billing §5.
 
 @Injectable()

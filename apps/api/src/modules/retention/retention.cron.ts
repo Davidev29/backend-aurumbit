@@ -4,7 +4,7 @@ import { RETENTION_QUEUE, allRetentionJobs, type RetentionJobName } from './rete
 import { runRetentionPolicy, type RetentionPolicyResult, type RetentionSqlRunner } from './retention.service';
 
 // Agendador da retenção (Fase 6).
-// - Sem Redis: o repeat BullMQ foi removido. O agendamento é o timer local
+// - O agendamento é o timer local
 //   abaixo (`RETENTION_CRON_ENABLED=1`), que roda no próprio processo da API.
 // - Execução default é dry-run (`RETENTION_DRY_RUN=0` p/ purge real de 1
 //   batch — TODO wiring com Pools reais por domínio; sem `DATABASE_URL_*`

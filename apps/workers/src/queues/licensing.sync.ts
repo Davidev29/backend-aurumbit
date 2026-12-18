@@ -5,7 +5,7 @@
 //   → move p/ `licensing.dlq` preservando o eventId original.
 // - Efeito real (upsert entitlement + outbox + cache) é injetado via
 //   `applyEnvelope` (ex.: LicensingSyncService.handleEnvelope na API), então
-//   este handler é testável sem Redis/PG.
+//   este handler é testável sem banco externo.
 
 import { z } from 'zod';
 
@@ -23,7 +23,7 @@ const EnvelopeSchema = z
 
 export type SyncEnvelope = z.infer<typeof EnvelopeSchema>;
 
-/** jobId BullMQ p/ evento: sempre o eventId (PROJECT.md §5). */
+/** jobId da fila p/ evento: sempre o eventId (PROJECT.md §5). */
 export function jobIdForEvent(eventId: string): string {
   return eventId;
 }

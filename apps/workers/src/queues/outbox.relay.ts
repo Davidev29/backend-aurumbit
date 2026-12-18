@@ -1,11 +1,11 @@
-// Relay Outbox → BullMQ por domínio, lado workers (Fase 4, PROJECT.md §5).
+// Relay Outbox → fila durável por domínio, lado workers (Fase 4, PROJECT.md §5).
 // O SQL canônico vive na API (`apps/api/src/common/outbox/outbox-relay.ts`);
 // este módulo duplica SÓ os builders mínimos para o ticker não importar código
 // da API (pacotes separados). Divergência intencional: nenhuma — manter os
 // dois em sincronia (claim 100 + `jobId = eventId` + purge 30d TODO job +
 // resiliência POR LINHA: `queue.add` que lança fica `published = false`, NÃO
 // aborta linhas/domínios seguintes e sai em `failedEventIds`).
-// I/O (Pool PG por domínio + Queue BullMQ) é injetado: testável sem PG/Redis.
+// I/O (pool de dados por domínio + fila durável) é injetado: testável sem banco.
 
 export const OUTBOX_RELAY_BATCH = 100;
 
@@ -102,7 +102,7 @@ export async function runOutboxRelayTick(
         const row = r as unknown as RelayClaimRow;
         const eventId = String(row.eventId);
         try {
-          // jobId = eventId (dedupe BullMQ, PROJECT.md §5).
+          // jobId = eventId (dedupe da fila, PROJECT.md §5).
           await d.queue.add(
             String(row.type),
             {
@@ -117,7 +117,7 @@ export async function runOutboxRelayTick(
           ids.push(eventId);
         } catch {
           // Linha ruim não aborta as linhas/domínios seguintes nem é marcada como
-          // publicada: fica p/ o próximo tick (jobId=eventId → dedupe BullMQ).
+          // publicada: fica p/ o próximo tick (jobId=eventId → dedupe da fila).
           failedEventIds.push(eventId);
         }
       }

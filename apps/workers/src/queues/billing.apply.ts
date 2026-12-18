@@ -153,15 +153,14 @@ export async function handleBillingApplyJob(
  * Registro no boot dos workers (follow-up do orquestrador em
  * `apps/workers/src/main.ts` — este arquivo não é importado lá hoje):
  * ```ts
- * import { Queue, Worker } from 'bullmq';
+ * import { ensureQueue, workJobs } from '@aurum-bit/queue';
  * import { BILLING_QUEUES } from './queues/billing.queues';
  * import { handleBillingApplyJob } from './queues/billing.apply';
- * const applyQueue = new Queue(BILLING_QUEUES.apply, { connection });
- * const dlqQueue = new Queue(BILLING_QUEUES.dlq, { connection });
- * new Worker(BILLING_QUEUES.apply, (job) => handleBillingApplyJob(job, {
+ * await ensureQueue({ name: BILLING_QUEUES.apply, deadLetter: BILLING_QUEUES.dlq });
+ * await workJobs(BILLING_QUEUES.apply, (data) => handleBillingApplyJob(job, {
  *   apiBaseUrl: env.API_BASE_URL, internalKey: process.env.INTERNAL_WEBHOOK_KEY!,
  *   moveToDlq: (jobId, data, reason) => { ... },
- * }), { connection, concurrency: 5 });
+ * }), { localConcurrency: 5 });
  * ```
  */
 export const BILLING_WORKER_WIRING_TODO = 'apps/workers/src/main.ts';

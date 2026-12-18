@@ -7,7 +7,7 @@ import { LICENSE_STORE, InMemoryLicenseStore } from '../src/modules/licensing/li
 import { LicensesController } from '../src/modules/licensing/licenses.controller';
 import { LicensingFlowService } from '../src/modules/licensing/licensing-flow.service';
 
-// Fluxo de licenciamento (e2e hermético, sem PG/Redis):
+// Fluxo de licenciamento (e2e hermético, sem banco externo):
 // issue → link → allow → renew em grace → revoke deny + token_version.
 // Guarda stub `x-role: admin` (mesmo padrão de `access/admin`).
 describe('Licensing flow (e2e)', () => {

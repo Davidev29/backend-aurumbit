@@ -7,9 +7,9 @@
 #   LANDPAGE -> aurum-portal  (:3002)   portal publico + area do cliente
 #   ADM      -> aurum-admin   (:3001)   painel administrativo
 #   BACKEND  -> Aurum_Bit_Backend (:3000) + aurum-workers +
-#               postgres/redis/pgbouncer/mailhog
+#               postgres/pgbouncer/mailhog
 #
-# Ordem de subida (importante): infra (postgres/redis/pgbouncer/mailhog) ->
+# Ordem de subida (importante): infra (postgres/pgbouncer/mailhog) ->
 # migrations/seed -> apps (api/workers/admin/portal). Assim a API nunca roda
 # com schema atrasado (era a causa de `column "archivedAt" does not exist`).
 #
@@ -60,7 +60,6 @@ $Tags = @{
   'Aurum_Bit_Backend' = '[api]'
   'aurum-workers'     = '[workers]'
   'aurum-postgres'    = '[pg]'
-  'aurum-redis'       = '[redis]'
   'aurum-pgbouncer'   = '[pgb]'
   'aurum-mailhog'     = '[mail]'
   'aurum-admin'       = '[admin]'
@@ -310,10 +309,8 @@ function Format-LogLine($container, $body) {
   if ($text -eq '') { return $null }
   # Ruido de rotina (erro de verdade continua aparecendo):
   # pgbouncer: 1 linha de "stats" por minuto (sempre zeros);
-  # redis: salva RDB em background a cada poucos minutos (4 linhas por save);
   # postgres: checkpoint automatico.
   if ($container -eq 'aurum-pgbouncer' -and $text -match '^LOG stats:') { return $null }
-  if ($container -eq 'aurum-redis' -and $text -match '\* (DB saved on disk|Fork CoW for RDB|Background saving (started by pid|terminated with success))') { return $null }
   if ($container -eq 'aurum-postgres' -and $text -match '^LOG:\s+checkpoint (starting|complete)') { return $null }
   if (-not $text.StartsWith('{')) { return ($tag + ' ' + $text) }
   try { $o = $text | ConvertFrom-Json } catch { return ($tag + ' ' + $text) }
@@ -596,17 +593,17 @@ if ($EnvMap['RESEND_API_KEY'] -eq 'changeme') {
 }
 
 # ===========================================================================
-# 2) Subir a INFRA primeiro (postgres/redis/pgbouncer/mailhog)
+# 2) Subir a INFRA primeiro (postgres/pgbouncer/mailhog)
 # ===========================================================================
 # A ordem importa: infra -> migrations -> apps. Subindo os apps antes das
 # migrations, a API roda por alguns segundos com o schema atrasado (foi o que
 # gerou `column "archivedAt" does not exist` no start de 2026-10-17).
-$InfraServices = @('postgres', 'redis', 'pgbouncer', 'mailhog')
+$InfraServices = @('postgres', 'pgbouncer', 'mailhog')
 $AppServices = @('api', 'workers', 'admin')
 $usePortal = -not $NoPortal
 if ($usePortal) { $AppServices += 'portal' }
 
-Info 'Subindo a infraestrutura (postgres, redis, pgbouncer, mailhog)...'
+Info 'Subindo a infraestrutura (postgres, pgbouncer, mailhog)...'
 docker compose -f $ComposeFile up -d @InfraServices
 if ($LASTEXITCODE -ne 0) { Fail 'Falha ao subir a infraestrutura (veja as mensagens acima).' }
 Ok 'Infraestrutura no ar.'
@@ -630,9 +627,9 @@ function New-BoardGroups([bool]$withPortal) {
     -HttpUrl ("http://localhost:" + $AdminPort + '/login')))
   [void]$list.Add((New-Group -Key 'BACKEND' -Label 'BACKEND' -Header 'BACKEND (api + workers + infra)' `
     -Url ("http://localhost:" + $ApiPort) -Color 'Cyan' `
-    -Primary @('api', 'workers') -Secondary @('postgres', 'redis', 'pgbouncer', 'mailhog') `
-    -Services @('postgres', 'redis', 'pgbouncer', 'mailhog', 'api', 'workers') `
-    -Prefixes @('Aurum_Bit_Backend', 'aurum-workers', 'aurum-postgres', 'aurum-redis', 'aurum-pgbouncer', 'aurum-mailhog') `
+    -Primary @('api', 'workers') -Secondary @('postgres', 'pgbouncer', 'mailhog') `
+    -Services @('postgres', 'pgbouncer', 'mailhog', 'api', 'workers') `
+    -Prefixes @('Aurum_Bit_Backend', 'aurum-workers', 'aurum-postgres', 'aurum-pgbouncer', 'aurum-mailhog') `
     -HttpUrl ("http://localhost:" + $ApiPort + '/health/live')))
   return ,@($list)
 }
@@ -749,7 +746,7 @@ Write-Host 'Servicos:' -ForegroundColor Cyan
 if ($usePortal) { Write-Host ("  LANDPAGE  http://localhost:" + $PortalPort + "  (portal publico + area do cliente)") }
 Write-Host ("  ADM       http://localhost:" + $AdminPort + "  (painel administrativo)")
 Write-Host ("  BACKEND   http://localhost:" + $ApiPort + "/v1  (/health/live, /health/ready, /metrics)")
-Write-Host '  Mailhog   http://localhost:8025   Postgres :5432  Pgbouncer :6432  Redis :6379'
+Write-Host '  Mailhog   http://localhost:8025   Postgres :5432  Pgbouncer :6432'
 Write-Host ''
 Write-Host '  Painel: os logs acima sao os dos 3 servicos (healthcheck silenciado).' -ForegroundColor DarkGray
 Write-Host '  Parar tudo: docker compose -f deploy/docker-compose.yml down' -ForegroundColor DarkGray

@@ -750,7 +750,7 @@ export class BillingService {
         // eventId determinístico: mesmo pagamento → mesmo fato de negócio →
         // mesmo eventId. Prefixo `billing:payment-confirmed:` (mesmo de
         // billing-flow.service) — 3 segmentos, exigido pelo `jobId = eventId`
-        // do relay BullMQ (ver billing-transitions.ts); não colide com `recon:`
+        // do relay da fila (ver billing-transitions.ts); não colide com `recon:`
         // (isReconEventId) nem depende de `externalId`, que só é único por
         // (provider, id).
         paymentConfirmedEventId(payment.id),

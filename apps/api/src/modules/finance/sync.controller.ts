@@ -4,7 +4,7 @@
 // (idempotente por eventId). Sem a chave interna (`INTERNAL_WEBHOOK_KEY`,
 // compartilhada com o pipeline billing) responde 503 fail-closed.
 // Replay/duplicado → 200 `{ duplicate: true }` (nunca 409: dedupe é o
-// caminho esperado, PROJECT.md §5 — `jobId = eventId` no BullMQ).
+// caminho esperado, PROJECT.md §5 — `jobId = eventId` na fila).
 
 import { Body, Controller, HttpCode, Post, Req, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { Public } from '../../common/decorators/public.decorator';

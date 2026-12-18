@@ -225,7 +225,7 @@ export function entitlementUpsertsFor(
 // Idempotência (PROJECT.md §5)
 // ---------------------------------------------------------------------------
 
-/** BullMQ jobId / chave de dedupe: sempre o eventId do envelope. */
+/** jobId da fila / chave de dedupe: sempre o eventId do envelope. */
 export function jobIdForEvent(eventId: string): string {
   return eventId;
 }

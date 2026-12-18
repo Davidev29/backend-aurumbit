@@ -7,7 +7,7 @@ import { FinanceFlowController } from '../src/modules/finance/finance-flow.contr
 import { FinanceFlowService } from '../src/modules/finance/finance-flow.service';
 import { FinanceReadGuard } from '../src/modules/finance/finance-read.guard';
 
-// Fluxo financeiro canônico (e2e hermético, sem PG/Redis — mesmo padrão de
+// Fluxo financeiro canônico (e2e hermético, sem banco externo — mesmo padrão de
 // `billing.flow.e2e-spec.ts`):
 // PaymentConfirmed (fan-out billing → finance) → Receivable RECEBIDO +
 // Transaction INCOME (único mutador de saldo) + saldo; replay = duplicate sem

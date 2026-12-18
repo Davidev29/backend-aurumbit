@@ -109,7 +109,7 @@ export interface ParsedAsaasWebhook {
   paymentId: string;
   /** Chave de dedupe `UNIQUE(provider, externalId)`: redelivery → duplicate. */
   externalId: string;
-  /** `jobId` BullMQ (`jobId = eventId`, PROJECT.md §5). */
+  /** `jobId` da fila (`jobId = eventId`, PROJECT.md §5). */
   eventId: string;
 }
 
@@ -149,7 +149,7 @@ export function buildWebhookExternalId(event: string, paymentId: string): string
   return `${event}:${paymentId}`;
 }
 
-/** `jobId` BullMQ = `eventId` (PROJECT.md §5). */
+/** `jobId` da fila = `eventId` (PROJECT.md §5). */
 export function buildWebhookEventId(externalId: string): string {
   return `wh:asaas:${externalId}`;
 }

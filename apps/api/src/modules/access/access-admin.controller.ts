@@ -109,7 +109,7 @@ export class AccessAdminController {
     return this.bonus.listAdjustments(targetType, targetId);
   }
 
-  // Gatilho manual do avaliador (o agendamento BullMQ 5min entra nos workers).
+  // Gatilho manual do avaliador (o agendamento de 5min entra nos workers).
   @Post('admin/evaluate')
   @Roles('STAFF_ADMIN')
   @RequireMfa()

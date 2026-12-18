@@ -9,7 +9,7 @@ import { LICENSE_STORE, InMemoryLicenseStore } from '../src/modules/licensing/li
 import { LicensesController } from '../src/modules/licensing/licenses.controller';
 import { LicensingFlowService } from '../src/modules/licensing/licensing-flow.service';
 
-// Offline 7d (e2e hermético, sem PG/Redis — PROJECT.md §1, ADR-003):
+// Offline 7d (e2e hermético, sem banco externo — PROJECT.md §1, ADR-003):
 // off_exp = min(iat+7d, expires+7d), grace vence offline, sem GPS.
 describe('Offline token (e2e)', () => {
   let app: INestApplication;

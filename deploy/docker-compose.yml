@@ -118,8 +118,8 @@ services:
       DATABASE_URL_COMMUNICATIONS: postgresql://app_communications:${APP_COMMUNICATIONS_PASSWORD:-dev_comms_pw}@pgbouncer:6432/aurumbit?schema=communications&pgbouncer=true&connection_limit=15
       DATABASE_URL_FINANCE_REPORTS: postgresql://app_finance_reports:${APP_FINANCE_REPORTS_PASSWORD:-dev_finrep_pw}@pgbouncer:6432/aurumbit?schema=finance&pgbouncer=true&connection_limit=5
       DATABASE_URL_AUDIT_READ: postgresql://app_audit_read:${APP_AUDIT_READ_PASSWORD:-dev_audit_read_pw}@pgbouncer:6432/aurumbit?schema=audit&pgbouncer=true&connection_limit=5
-      # Fila durável (pg-boss) no schema `queue`: direto no Postgres (sem
-      # pooling de sessão, como o licensing) com a role dedicada app_queue.
+      # Fallback da fila durável (a fila roda em SQLite: queue_*): direto no
+      # Postgres (sem pooling de sessão, como o licensing) com a role app_queue.
       DATABASE_URL_QUEUE: postgresql://app_queue:${APP_QUEUE_PASSWORD:-dev_queue_pw}@postgres:5432/aurumbit?schema=queue&connection_limit=10
       SMTP_HOST: ${SMTP_HOST:-mailhog}
       SMTP_PORT: ${SMTP_PORT:-1025}

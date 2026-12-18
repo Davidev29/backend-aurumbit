@@ -5,8 +5,8 @@ groups:
   - name: aurum-bit-dlq
     interval: 1m
     rules:
-      - alert: BullMQDlqNonEmpty
-        expr: max by (queue) (bullmq_dlq_depth) > 0
+      - alert: QueueDlqNonEmpty
+        expr: max by (queue) (queue_dlq_depth) > 0
         for: 5m
         labels:
           severity: page

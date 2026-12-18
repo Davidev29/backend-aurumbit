@@ -1,5 +1,5 @@
 // Testes do webhook Asaas (Fase 4, PROJECT.md §5).
-// Sem PG/Redis: fakes em memória (SQL) + `InMemoryWebhookQueue`.
+// Sem banco externo: fakes em memória (SQL) + `InMemoryWebhookQueue`.
 
 import { UnauthorizedException } from '@nestjs/common';
 import { InMemoryWebhookQueue } from './webhook.queue';

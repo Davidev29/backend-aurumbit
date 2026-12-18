@@ -5,7 +5,7 @@
  * - Chave de licença: `AURUM-••••-••••-AB12` (só last4 visível).
  * - CPF: `***.***.***-**` (ou `123.***.***-**` quando suporte precisar do prefixo).
  * - IP: máscara /24 (`192.168.1.0/24`); raw nunca persiste.
- * - Genérico: `redactObject` p/ logs/filas (nunca vazar PII em Outbox/BullMQ).
+ * - Genérico: `redactObject` p/ logs/filas (nunca vazar PII em Outbox/fila).
  */
 
 const BULLET = "•";

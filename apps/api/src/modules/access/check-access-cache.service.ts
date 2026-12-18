@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 // Cache do check-access (TTL 60s), 100% em memória do processo.
-// Redis saiu do sistema (a fila durável agora é Postgres): este cache nunca foi
+// Cache por processo: nunca foi
 // fonte definitiva, só acelerador. Invalidação por TTL em cada processo.
 // TODO(Fase 4/Eventos): invalidar por chave no provisionamento/revogação
 // (outbox access.* → relay), em vez de depender só do TTL.

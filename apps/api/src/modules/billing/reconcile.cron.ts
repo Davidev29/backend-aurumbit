@@ -5,7 +5,7 @@
 // com `unref()`; `onModuleInit` só agenda com `RECONCILE_CRON_ENABLED=1`
 // (testes/e2e chamam `runHourly`/`runDaily` direto — determinístico).
 // TODO(orquestrador): setar `RECONCILE_CRON_ENABLED=1` no deploy da API
-// (uma réplica) ou mover p/ ticker dos workers (repeat BullMQ).
+// (uma réplica) ou mover p/ ticker dos workers (cron da fila).
 
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { BillingReconciliationService, ReconSummary } from './reconcile.service';

@@ -22,8 +22,8 @@
  * arbitra pela PK `id` (id determinístico), logo segue íntegro.
  *
  * Jobs (polling do 202): registro em memória por instância; em
- * produção multi-instância o estado canônico é o job BullMQ
- * (`jobId = scope:ref:hash`) — TODO(Fase 6) ler o job no Redis.
+ * produção multi-instância o estado canônico é o job da fila
+ * (`jobId = scope:ref:hash`) — TODO(Fase 6) ler o job na fila.
  */
 
 import { createHash } from 'node:crypto';

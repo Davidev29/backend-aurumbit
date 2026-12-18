@@ -38,7 +38,7 @@
       "id": 4,
       "title": "DLQ depth por fila (alerta > 0)",
       "type": "stat",
-      "targets": [{ "expr": "bullmq_dlq_depth", "legendFormat": "{{queue}}" }]
+      "targets": [{ "expr": "queue_dlq_depth", "legendFormat": "{{queue}}" }]
     },
     {
       "id": 5,

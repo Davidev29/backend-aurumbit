@@ -84,10 +84,10 @@ export const outboxLagSeconds = new Gauge({
   registers: [registry],
 });
 
-/** Profundidade da DLQ por fila BullMQ (alerta quando > 0). */
+/** Profundidade da DLQ por fila (alerta quando > 0). */
 export const queueDlqDepth = new Gauge({
   name: "queue_dlq_depth",
-  help: "Fase 6: mensagens na DLQ por fila BullMQ.",
+  help: "Mensagens na DLQ por fila.",
   labelNames: ["queue"] as const,
   registers: [registry],
 });

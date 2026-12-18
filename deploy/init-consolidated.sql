@@ -38,7 +38,7 @@ CREATE SCHEMA IF NOT EXISTS billing;
 CREATE SCHEMA IF NOT EXISTS finance;
 CREATE SCHEMA IF NOT EXISTS audit;
 CREATE SCHEMA IF NOT EXISTS communications;
--- Fila durável (pg-boss) — schema próprio, acessível SÓ pela role app_queue.
+-- Fallback da fila durável (a fila roda em SQLite: tabelas queue_*).
 CREATE SCHEMA IF NOT EXISTS queue;
 
 -- ---------------------------------------------------------------------------
@@ -229,8 +229,8 @@ GRANT USAGE ON SCHEMA billing TO app_billing;
 GRANT USAGE ON SCHEMA communications TO app_communications;
 GRANT USAGE ON SCHEMA finance TO app_finance, app_finance_reports;
 GRANT USAGE ON SCHEMA audit TO app_audit_append, app_audit_read;
--- Fila (pg-boss): a role da fila é dona do schema `queue` (CREATE p/ migrations
--- do pg-boss no boot; sem acesso a nenhum schema de domínio).
+-- Fallback da fila: a role da fila é dona do schema `queue` (sem acesso a
+-- nenhum schema de domínio).
 GRANT USAGE, CREATE ON SCHEMA queue TO app_queue;
 
 -- ---------------------------------------------------------------------------

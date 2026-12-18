@@ -24,7 +24,7 @@ export type EvaluateSummary = {
 // - BonusGrant/Contract/ContractItem ACTIVE com fim < now → EXPIRED.
 // Vitalícios (expires/ends_at null) nunca são tocados.
 //
-// TODO(workers): agendamento via BullMQ repeat { every: 5min } em
+// TODO(workers): agendamento via cron de 5min da fila em
 // apps/workers/src/queues/licensing.evaluate (registerEvaluateRepeat) com
 // jobId determinístico por janela; publicar transições no
 // outbox (access.*.v1) para o relay. Este método é o handler puro do job e

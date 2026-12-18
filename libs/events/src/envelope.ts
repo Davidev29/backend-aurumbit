@@ -5,7 +5,7 @@ import { TOPICS, type Topic } from "./topics.js";
  * Envelope de evento — Fase 1, sem negócio.
  * Alinhado a PROJECT §5 (idempotência) e REQUIREMENTS §4:
  * - `eventId` UNIQUE global → `UNIQUE(eventId)` em ProcessedEvent/Outbox,
- *   `jobId=eventId` no BullMQ, `idempotencyKey=eventId` no Resend.
+ *   `jobId=eventId` na fila, `idempotencyKey=eventId` no Resend.
  * - `version`/`occurredAt` permitem consumidor descartar evento antigo
  *   (nunca regredir estado terminal).
  * - Forward-compatible: produtores adicionam só campos opcionais em `payload`;
@@ -77,7 +77,7 @@ export function parseEnvelope(v: unknown): { ok: true; envelope: EventEnvelope }
   return errors.length === 0 ? { ok: true, envelope: v } : { ok: false, errors };
 }
 
-/** Chave de idempotência derivada (BullMQ jobId / Resend / Outbox dedupe). */
+/** Chave de idempotência derivada (jobId da fila / Resend / Outbox dedupe). */
 export function idempotencyKeyOf(e: Pick<EventEnvelope, "eventId">): string {
   return e.eventId;
 }

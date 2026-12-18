@@ -1,17 +1,17 @@
 /**
  * Projeções — fila `finance.projection.compute` (Fase 5, lado API/produtor).
- * - `jobId = scope:ref:hash` (dedupe BullMQ; polling do 202 por jobId).
+ * - `jobId = scope:ref:hash` (dedupe da fila; polling do 202 por jobId).
  * - Retry exponencial 5x + DLQ `finance.dlq` (replay preserva o jobId).
  * Driver de fila explícito (`common/queue/queue-driver.ts`, achado N1): com
- * `QUEUE_DRIVER=bullmq` a Queue é real; com `memory` (default) a fila é
- * in-memory e o driver é REGISTRADO no boot — nunca mais degradação silenciosa.
- * Em qualquer caso o 202 NUNCA depende do Redis (o snapshot é recomputado
+ * `QUEUE_DRIVER=sqlite` a fila é durável; com `memory` (default em testes)
+ * a fila é in-memory e o driver é REGISTRADO no boot — nunca mais degradação
+ * silenciosa. Em qualquer caso o 202 não depende da fila (o snapshot é recomputado
  * inline no próximo GET ou via endpoint interno). Mesmo padrão de
  * `webhook.queue.ts`.
  */
 
 import { z } from 'zod';
-import { announceQueueDriver, PostgresJobQueue } from '../../common/queue/queue-driver';
+import { announceQueueDriver, SqliteJobQueue } from '../../common/queue/queue-driver';
 
 export const FINANCE_PROJECTION_QUEUE = 'finance.projection.compute';
 export const FINANCE_DLQ = 'finance.dlq';
@@ -19,7 +19,7 @@ export const FINANCE_DLQ = 'finance.dlq';
 export const COMPUTE_MAX_ATTEMPTS = 5;
 export const COMPUTE_BACKOFF_MS = 2000;
 
-/** jobId BullMQ p/ projeção: sempre scope:ref:hash (PROJECT.md §5). */
+/** jobId da fila p/ projeção: sempre scope:ref:hash (PROJECT.md §5). */
 export function projectionJobId(scope: string, refDate: string, premisesHash: string): string {
   return `${scope}:${refDate}:${premisesHash}`;
 }
@@ -61,7 +61,7 @@ export interface ProjectionQueuePort {
 
 export const PROJECTION_QUEUE = 'FINANCE_PROJECTION_QUEUE';
 
-/** Produtor em memória (testes/dev sem Redis; registra p/ inspeção). */
+/** Produtor em memória (testes/dev sem fila; registra p/ inspeção). */
 export class InMemoryProjectionQueue implements ProjectionQueuePort {
   readonly added: Array<{ name: string; data: FinanceProjectionJobData; opts: unknown }> = [];
   async add(
@@ -79,5 +79,5 @@ export function createProjectionQueue(): ProjectionQueuePort {
   if (announceQueueDriver(FINANCE_PROJECTION_QUEUE) === 'memory') {
     return new InMemoryProjectionQueue();
   }
-  return new PostgresJobQueue<FinanceProjectionJobData>(FINANCE_PROJECTION_QUEUE);
+  return new SqliteJobQueue<FinanceProjectionJobData>(FINANCE_PROJECTION_QUEUE);
 }

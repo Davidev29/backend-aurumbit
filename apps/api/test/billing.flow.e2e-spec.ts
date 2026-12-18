@@ -5,7 +5,7 @@ import { AdminStubGuard } from '../src/modules/access/admin.guard';
 import { BillingFlowController } from '../src/modules/billing/billing-flow.controller';
 import { BillingFlowService } from '../src/modules/billing/billing-flow.service';
 
-// Fluxo canônico de faturamento (e2e hermético, sem PG/Redis):
+// Fluxo canônico de faturamento (e2e hermético, sem banco externo):
 // Order → Invoice pending → webhook CONFIRMED (mock Asaas) → PaymentConfirmed
 // outbox → License hook TODO → Email stub; replay = duplicate sem duplicar;
 // transição ilegal = REJECTED. Guarda stub `x-role: admin` (webhook é público,

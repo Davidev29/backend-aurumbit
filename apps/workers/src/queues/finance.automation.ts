@@ -1,6 +1,6 @@
 // Consumidores `finance.bill-pay` + `finance.auto-charge` (automação, Fase 5+).
 // - `jobId = finance:bill-pay:<idempotencyKey>` / `finance:auto-charge:<idempotencyKey>`
-//   na produção (dedupe BullMQ; duplo enqueue não duplica pagamento).
+//   na produção (dedupe da fila; duplo enqueue não duplica pagamento).
 // - Envelope inválido → DLQ direto (poison; retry não ajuda).
 // - Aplica via `POST /v1/finance/internal/automation/*` com o payload do
 //   job-data (API executa idempotente: CAS QUEUED/FAILED→RUNNING + replay

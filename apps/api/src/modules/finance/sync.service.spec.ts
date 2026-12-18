@@ -1,5 +1,5 @@
 // Testes do sync billing→finance (Fase 5, PROJECT.md §5).
-// Sem PG/Redis: fake em memória implementando a superfície SQL usada pelo
+// Sem banco externo: fake em memória implementando a superfície SQL usada pelo
 // `FinanceSyncService` (mesmo padrão de `billing/webhook.spec.ts`).
 
 import { FinanceSyncService, projectionMarkerIdOf, type FinanceEnvelope } from './sync.service';

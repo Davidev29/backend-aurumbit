@@ -14,7 +14,7 @@ import {
 } from './billing-transitions';
 
 // Fluxo canônico de faturamento (Fase 4, PROJECT.md §§5-6). In-memory +
-// hermético (e2e sem PG/Redis); adaptador PG sobre `billing.*` segue o mesmo
+// hermético (e2e sem banco externo); adaptador sobre `billing.*` segue o mesmo
 // contrato (UNIQUE(provider,externalId), ON CONFLICT DO NOTHING → duplicate).
 //
 // NÃO reescreve webhook/comms existentes: este serviço é o dono do fluxo
@@ -308,7 +308,7 @@ export class BillingFlowService {
     const applied = this.applyTransition(receipt, deliveryKey, payment, target, {
       paidAt: null,
       // `paymentStateEventId` (e NÃO `paymentConfirmedEventId(...) + ':' + ...`):
-      // sufixar criaria um 4º segmento e o BullMQ rejeitaria o `jobId = eventId`
+      // sufixar criaria um 4º segmento e quebraria a convenção `jobId = eventId`
       // (invariante de 3 segmentos — ver billing-transitions.ts).
       eventId: paymentStateEventId(externalId, target),
       event,

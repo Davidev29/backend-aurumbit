@@ -74,10 +74,10 @@ export class DlqAdminController {
     const replayed = results.filter((r) => !r.duplicate).length;
     const duplicates = results.filter((r) => r.duplicate).length;
     // TODO(Fase 6-hardening): re-enqueue real na fila de origem
-    // (`new Queue(origem).add(tipo, data, { jobId })` — dedupe BullMQ
+    // (`sendJob(origem, data, { jobId })` — dedupe da fila
     // preserva o eventId); hoje o replay é lógico (idempotente) + auditado.
     // `mode: 'logical'` deixa isso explícito na resposta (sem quebrar shape:
-    // campo aditivo). BullMQ é dependência opcional (ver webhook.queue.ts).
+    // campo aditivo).
     this.audit.emit({
       actorId: actorOf(req),
       action: 'dlq.replay',

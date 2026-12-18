@@ -1,5 +1,5 @@
 // Filas do domínio licensing (Fase 3). Convenções PROJECT.md §5:
-// - `jobId = eventId` em toda produção na fila sync (dedupe BullMQ).
+// - `jobId = eventId` em toda produção na fila sync (dedupe da fila).
 // - Retry exponencial + DLQ `licensing.dlq` (replay manual posterior).
 // - Ticker `licensing.evaluate` com repeat a cada 5min e jobId por janela.
 // Wiring no boot (apps/workers/src/main.ts) é follow-up do orquestrador;

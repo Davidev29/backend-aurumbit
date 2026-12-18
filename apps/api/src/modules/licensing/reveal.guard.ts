@@ -3,7 +3,7 @@ import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable } 
 // Rate-limit do reveal (PROJECT.md §2: 10/h). Valores copiados 1:1 de
 // libs/security RATE_LIMITS.licenseReveal (apps/api não importa o pacote
 // — mesmo padrão de `auth/rate-limit.ts`). Chave por ator (nunca só IP).
-// Produção usa Redis; aqui token-bucket em memória com a mesma semântica.
+// Token-bucket em memória por processo.
 
 const WINDOW_MS = 3_600_000;
 const LIMIT = 10;

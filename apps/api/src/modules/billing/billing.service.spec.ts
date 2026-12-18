@@ -250,7 +250,7 @@ describe('BillingService — concorrência: 1 PaymentConfirmed por pagamento', (
     expect(outbox?.sql).toContain('ON CONFLICT ("eventId") DO NOTHING');
     // prefixo não colide com a rota de reconciliação (`recon:`)
     expect(String(outbox?.params?.[1]).startsWith('recon:')).toBe(false);
-    // e tem os 3 segmentos exigidos pelo `jobId = eventId` do relay BullMQ
+    // e tem os 3 segmentos do formato canônico `jobId = eventId` do relay
     // (2 lance `Custom Id cannot contain :` e travam o tick — ver
     // billing-transitions.spec.ts).
     expect(String(outbox?.params?.[1]).split(':')).toHaveLength(3);

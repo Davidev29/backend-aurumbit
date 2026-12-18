@@ -8,7 +8,7 @@ import { GuardsModule } from '../src/common/guards/guards.module';
 import { GuardedTestController } from './helpers/guarded-test.controller';
 
 // Cadeia APP_GUARD real (GuardsModule) sobre controller de teste hermético
-// (sem PG/Redis). Tokens mintados pelo próprio JwtService da cadeia.
+// (sem banco externo). Tokens mintados pelo próprio JwtService da cadeia.
 describe('Auth guards (e2e)', () => {
   let app: INestApplication;
   let jwt: JwtService;

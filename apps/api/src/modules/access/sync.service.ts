@@ -35,7 +35,7 @@ export interface CacheInvalidator {
 }
 
 /**
- * Invalidação de cache sem Redis: o cache do check-access é por processo e
+ * Invalidação de cache: o cache do check-access é por processo e
  * expira em 60s. Este invalidator é no-op explícito (nunca fonte definitiva);
  * a invalidação real por chave virá pelo outbox access.* quando o relay ligar.
  */

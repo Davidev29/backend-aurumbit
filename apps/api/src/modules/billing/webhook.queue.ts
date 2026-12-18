@@ -1,19 +1,19 @@
 /**
  * Fila `billing.webhook.apply` (Fase 4, PROJECT.md §5).
  * - Produtor (webhook.controller/service, reconciliação): `jobId = eventId`
- *   (dedupe BullMQ; webhook usa `wh:asaas:*`, reconciliação `recon:*:*`).
+ *   (dedupe da fila; webhook usa `wh:asaas:*`, reconciliação `recon:*:*`).
  * - Consumidor: `apps/workers/src/queues/billing.apply.ts` → aplica via
  *   endpoint interno `POST /v1/billing/webhooks/apply`; retry exponencial
  *   5x + DLQ `billing.dlq` (replay manual preserva o eventId).
  * Driver de fila explícito (`common/queue/queue-driver.ts`, achado N1): com
- * `QUEUE_DRIVER=bullmq` a Queue é real; com `memory` (default) a fila é
- * in-memory e o driver é REGISTRADO no boot — nunca mais degradação silenciosa.
- * Em qualquer caso o ack 200 do webhook não depende do Redis (o receipt
+ * `QUEUE_DRIVER=sqlite` a fila é durável; com `memory` (default em testes)
+ * a fila é in-memory e o driver é REGISTRADO no boot — nunca mais degradação
+ * silenciosa. Em qualquer caso o ack 200 do webhook não depende da fila (o receipt
  * RECEIVED persiste; reconciliação cobre o gap).
  */
 
 import { z } from 'zod';
-import { announceQueueDriver, PostgresJobQueue } from '../../common/queue/queue-driver';
+import { announceQueueDriver, SqliteJobQueue } from '../../common/queue/queue-driver';
 
 export const BILLING_WEBHOOK_QUEUE = 'billing.webhook.apply';
 export const BILLING_DLQ = 'billing.dlq';
@@ -64,7 +64,7 @@ export interface WebhookQueuePort {
 
 export const WEBHOOK_QUEUE = 'BILLING_WEBHOOK_QUEUE';
 
-/** No-op p/ testes/dev sem Redis (ack preservado; reconciliação cobre). */
+/** No-op p/ testes/dev sem fila (ack preservado; reconciliação cobre). */
 export class InMemoryWebhookQueue implements WebhookQueuePort {
   readonly added: Array<{ name: string; data: WebhookJobData; opts: unknown }> = [];
   async add(
@@ -87,5 +87,5 @@ export function createWebhookQueue(): WebhookQueuePort {
   if (announceQueueDriver(BILLING_WEBHOOK_QUEUE) === 'memory') {
     return new InMemoryWebhookQueue();
   }
-  return new PostgresJobQueue<WebhookJobData>(BILLING_WEBHOOK_QUEUE);
+  return new SqliteJobQueue<WebhookJobData>(BILLING_WEBHOOK_QUEUE);
 }

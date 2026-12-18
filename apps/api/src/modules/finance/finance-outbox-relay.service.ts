@@ -10,14 +10,14 @@ import {
 import { FINANCE_POOL } from './finance-pool.provider';
 import { Pool } from 'pg';
 
-// Relay finance (Fase 5). Drena para BullMQ com `jobId = eventId`; marca
+// Relay finance (Fase 5). Drena para a fila com `jobId = eventId`; marca
 // `published` após enfileirar. Duas tabelas no DB finance (dois workstreams):
 // - `outbox_events` (sync billing→finance): FinanceTransactionPosted,
 //   ReceivableOverdue, ProjectionRecomputed → audit/reporting/notifications
 //   (stubs, TODO Fase 5+).
 // - `finance_outbox` (núcleo: baixas): finance.receivable.received.v1,
 //   finance.payable.paid.v1 (mesmo contrato: jobId=eventId).
-// Fila real (BullMQ) é injetada no boot; sem Redis o tick é no-op registrado.
+// A fila real é injetada no boot; sem fila disponível o tick é no-op registrado.
 // Purge 30d: TODO job agendado — ver `buildPurgeSql` + RUNBOOK billing §5.
 
 export const FINANCE_SYNC_OUTBOX_TABLE = 'outbox_events';

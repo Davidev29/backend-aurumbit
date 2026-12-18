@@ -4,12 +4,12 @@ import { envelopeOf } from '../common/outbox/outbox-relay';
 import { sanitizeAuditMetadata } from '../modules/audit/audit-record';
 import { handleEmailSendJob, type EmailSenderStore, type EmailTransport } from '../modules/communications/email-sender.worker';
 
-// Fluxo Outbox→BullMQ→Resend→Audit (Fase 6, 1 fluxo verificado — e-mail).
+// Fluxo Outbox→fila→Resend→Audit (Fase 6, 1 fluxo verificado — e-mail).
 // Documentação completa em docs/RUNBOOKS/correlation.md.
-describe('correlationId Outbox→BullMQ→Resend→Audit (fluxo e-mail)', () => {
+describe('correlationId Outbox→fila→Resend→Audit (fluxo e-mail)', () => {
   beforeEach(() => resetMetricsForTests());
 
-  it('envelopeOf preserva correlationId da linha (Outbox→BullMQ)', () => {
+  it('envelopeOf preserva correlationId da linha (Outbox→fila)', () => {
     const env = envelopeOf({
       eventId: 'evt-corr-001',
       aggregate: 'payment',
@@ -20,7 +20,7 @@ describe('correlationId Outbox→BullMQ→Resend→Audit (fluxo e-mail)', () => 
       correlationId: 'corr-abc-123',
     });
     expect(env.correlationId).toBe('corr-abc-123');
-    // jobId BullMQ = eventId (PROJECT §5)
+    // jobId da fila = eventId (PROJECT §5)
     expect(env.eventId).toBe('evt-corr-001');
   });
 

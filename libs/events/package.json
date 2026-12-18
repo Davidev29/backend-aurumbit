@@ -2,7 +2,7 @@
   "name": "@aurum-bit/events",
   "version": "0.1.0",
   "private": true,
-  "description": "Envelope + tópicos de eventos Aurum Bit (Fase 1, sem negócio): *.v1 forward-compatible, Outbox/BullMQ/Resend ready.",
+  "description": "Envelope + tópicos de eventos Aurum Bit (Fase 1, sem negócio): *.v1 forward-compatible, Outbox/fila durável/Resend ready.",
   "type": "commonjs",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

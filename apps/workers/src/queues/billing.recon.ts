@@ -3,7 +3,7 @@
 // - Pagina o Asaas (injetável; Sandbox-first), compara `externalId → status`,
 //   emite o sintético `recon:<id>:<data>` pelo mesmo pipeline (`jobId` igual).
 // - Divergência valor/estado → `alert` + e-mail admin (injetáveis) + métricas
-//   `billing.recon.*`. Handler puro: sem Redis/PG direto.
+//   `billing.recon.*`. Handler puro: sem banco direto.
 
 import { billingMetricInc } from './billing.metrics';
 

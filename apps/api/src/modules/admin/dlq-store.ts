@@ -1,11 +1,11 @@
 // Registro DLQ lado API (Fase 6, aditivo — sem duplicar filas).
 // Os workers já têm `moveToDlq` por domínio (email-sender, billing.apply,
 // finance.sync, licensing.sync) com retry 5x + DLQ `*.dlq` e `jobId=eventId`.
-// O que faltava era o registro consultável + replay manual: este módulo é
-// esse registro em memória (hermético p/ testes/e2e sem PG/Redis).
-// Produção: espelhar no PG (`audit.dlq_entries`) ou ler depth do Redis
-// BullMQ. O replay real re-enfileira na fila de origem com o mesmo `jobId`
-// (dedupe BullMQ preserva o eventId) via `requeueFn` injetável; sem
+// Este módulo é o registro consultável + replay manual:
+// registro em memória (hermético p/ testes/e2e sem banco).
+// Produção: espelhar no banco (`audit_dlq_entries`) ou ler a profundidade da
+// fila. O replay real re-enfileira na fila de origem com o mesmo `jobId`
+// (dedupe da fila preserva o eventId) via `requeueFn` injetável; sem
 // `requeueFn` o replay é lógico (idempotente) + auditado.
 
 export const KNOWN_DLQ_QUEUES = [
@@ -189,6 +189,6 @@ export class InMemoryDlqStore {
 /**
  * Singleton do processo API (compartilhado entre o controller admin e o
  * `/health/ready`). Testes unitários devem instanciar `InMemoryDlqStore`
- * próprio; o singleton existe só p/ wiring Nest (sem Redis/PG).
+ * próprio; o singleton existe só p/ wiring Nest (sem banco externo).
  */
 export const dlqStore = new InMemoryDlqStore();

@@ -6,10 +6,10 @@ import { announceQueueDriver } from '../../common/queue/queue-driver';
 // - `finance.bill-pay`: `jobId = finance:bill-pay:<idempotencyKey>`;
 // - `finance.auto-charge`: `jobId = finance:auto-charge:<idempotencyKey>`;
 // - Retry exponencial 5x + DLQ `finance.dlq` (replay manual preserva o id).
-// - Workers nunca escrevem PG direto: aplicam via endpoints internos da
+// - Workers nunca escrevem no banco direto: aplicam via endpoints internos da
 //   API (`POST /v1/finance/internal/automation/...`).
 // - Driver explícito (`common/queue/queue-driver.ts`, achado N1): o no-op
-//   in-memory só vale no default `QUEUE_DRIVER=memory`; com `bullmq` as
+//   in-memory só vale no default `QUEUE_DRIVER=memory`; com `sqlite` as
 //   Queues são reais e o driver é registrado no boot.
 
 export const FINANCE_AUTOMATION_QUEUES = {
@@ -67,8 +67,8 @@ export const FinanceAutomationJobSchema = z
 
 export type FinanceAutomationJobData = z.infer<typeof FinanceAutomationJobSchema>;
 
-// -- Porta de produção (API → BullMQ) --------------------------------------
-// Mesmo padrão de `sync.queue.ts`: sem import estático de `bullmq`
+// -- Porta de produção (API → fila durável) --------------------------------
+// Mesmo padrão de `sync.queue.ts`: sem import estático do driver da fila
 // (factory tenta `require` e cai p/ no-op com warn quando ausente —
 // o inline já executou; o worker é follow-up, nunca obrigatório).
 
@@ -83,7 +83,7 @@ export interface FinanceAutomationQueuePort {
   ): Promise<unknown>;
 }
 
-/** No-op p/ testes/dev sem Redis (inline já executou; reconciliação cobre). */
+/** No-op p/ testes/dev sem fila (inline já executou; reconciliação cobre). */
 export class InMemoryFinanceAutomationQueue implements FinanceAutomationQueuePort {
   readonly added: Array<{ queue: string; name: string; data: Record<string, unknown>; opts: unknown }> = [];
   async add(

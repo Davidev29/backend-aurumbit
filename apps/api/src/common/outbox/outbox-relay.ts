@@ -1,13 +1,13 @@
-// Relay Outbox → BullMQ por domínio (Fase 4, PROJECT.md §5).
-// Puro quanto a SQL + orquestração injetável (sem PG/Redis direto): o ticker
-// real (workers `outbox.relay` / cron) injeta `db` (Pool PG do domínio) e
-// `queue` (BullMQ). Convenções:
+// Relay Outbox → fila durável por domínio (Fase 4, PROJECT.md §5).
+// Puro quanto a SQL + orquestração injetável: o ticker
+// real (workers `outbox.relay` / cron) injeta `db` (acesso ao domínio) e
+// `queue` (fila durável). Convenções:
 // - Claim em lote: `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 100` dentro de
 //   transação (2 relays nunca publicam o mesmo evento).
-// - Publicação: `queue.add(type, envelope, { jobId: eventId })` — dedupe BullMQ.
+// - Publicação: `queue.add(type, envelope, { jobId: eventId })` — dedupe da fila.
 // - Marca `published = true` SÓ após enfileirar (crash antes = republica; o
 //   consumidor idempotente descarta o replay).
-// - Resiliência POR LINHA: `queue.add` que lança (jobId inválido, Redis fora,
+// - Resiliência POR LINHA: `queue.add` que lança (jobId inválido, fila fora,
 //   payload problemático) NÃO aborta o tick; a linha fica `published = false`
 //   (o próximo tick retenta; jobId=eventId → dedupe) e sai em `failedEventIds`.
 // - Purge 30d: `DELETE` SÓ de publicados — TODO job agendado (ver RUNBOOK
@@ -20,7 +20,7 @@ export interface OutboxClaimRow {
   type: string;
   payload: unknown;
   occurredAt: string;
-  /** Fase 6 (opcional, aditivo): correlação Outbox→BullMQ (REQUIREMENTS §4). */
+  /** Fase 6 (opcional, aditivo): correlação Outbox→fila (REQUIREMENTS §4). */
   correlationId?: string;
 }
 
@@ -88,7 +88,7 @@ export function envelopeOf(row: OutboxClaimRow): Record<string, unknown> {
   };
 }
 
-/** jobId BullMQ p/ evento: sempre o eventId (PROJECT.md §5). */
+/** jobId da fila p/ evento: sempre o eventId (PROJECT.md §5). */
 export function relayJobId(eventId: string): string {
   return eventId;
 }

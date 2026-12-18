@@ -2,7 +2,7 @@
 // `POST /v1/finance/internal/automation/bill-pay` e `.../auto-charge`
 // (internos, `@Public()` + `x-internal-key`): reexecutam o job pela
 // idempotencyKey (payload sensível — barcode/customer — viaja no job-data
-// do BullMQ, efêmero; no PG guardamos só máscara).
+// da fila, efêmero; no banco guardamos só máscara).
 // Idempotente: DONE/SCHEDULED/CANCELED → 200 `{ duplicate: true }`
 // (nunca 409 — dedupe é o caminho esperado, PROJECT.md §5).
 // 400 = poison (DLQ direto, sem retry); 5xx/rede = retry exponencial.

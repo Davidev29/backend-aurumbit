@@ -1,6 +1,6 @@
-// Relay Outbox → BullMQ (Fase 4): resiliência POR LINHA + invariantes do claim.
-// Sem PG/Redis: `RelaySqlRunner`/`RelayQueue` são fakes injetados (o tick real
-// injeta o Pool do domínio e a Queue BullMQ).
+// Relay Outbox → fila durável (Fase 4): resiliência POR LINHA + invariantes do claim.
+// Sem banco externo: `RelaySqlRunner`/`RelayQueue` são fakes injetados (o tick real
+// injeta o pool do domínio e a fila durável).
 import {
   OUTBOX_RELAY_BATCH,
   OUTBOX_RELAY_TABLE,
@@ -42,7 +42,7 @@ function fakeDb(rows: Row[], opts: { claimError?: Error; markError?: Error } = {
   };
 }
 
-/** Fake da Queue BullMQ: `failFor` simula jobId/payload problemático ou Redis fora. */
+/** Fake da fila: `failFor` simula jobId/payload problemático ou fila fora. */
 function fakeQueue(opts: { failFor?: (eventId: string) => boolean; error?: Error } = {}) {
   const added: Array<{ type: string; envelope: Row; jobId: string }> = [];
   return {

@@ -1,4 +1,4 @@
-// Relay Outbox → BullMQ lado workers: resiliência POR LINHA + continuidade entre
+// Relay Outbox → fila durável lado workers: resiliência POR LINHA + continuidade entre
 // domínios. node:test + ts-node (mesma convenção de `licensing.issue.spec.ts`).
 // Rodar: `pnpm --filter @aurum-bit/workers exec ts-node --transpile-only src/queues/outbox.relay.spec.ts`.
 import { describe, it } from 'node:test';
@@ -19,7 +19,7 @@ function claimRow(eventId: string, over: Row = {}): Row {
   };
 }
 
-/** Fake de um domínio: Pool PG + Queue BullMQ injetados (sem PG/Redis real). */
+/** Fake de um domínio: pool de dados + fila durável injetados (sem banco real). */
 function fakeDomain(
   domain: string,
   rows: Row[],

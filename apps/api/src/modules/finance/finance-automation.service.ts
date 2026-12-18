@@ -218,7 +218,7 @@ export class FinanceAutomationService {
   /**
    * Replay interno (worker `finance.bill-pay`, `x-internal-key`).
    * Idempotente: DONE/SCHEDULED/CANCELED → `{ duplicate: true }` sem
-   * rechamar o provider. Payload (barcode) viaja no job-data (Redis,
+   * rechamar o provider. Payload (barcode) viaja no job-data (fila,
    * efêmero) — no PG guardamos só a máscara.
    */
   async replayBillPay(
@@ -424,7 +424,7 @@ export class FinanceAutomationService {
   /**
    * Replay interno (worker `finance.auto-charge`, `x-internal-key`).
    * Idempotente: DONE → `{ duplicate: true }`. Payload (customer Asaas)
-   * viaja no job-data (Redis, efêmero).
+   * viaja no job-data (fila, efêmero).
    */
   async replayAutoCharge(
     orgId: string,
@@ -612,9 +612,9 @@ export class FinanceAutomationService {
   }
 
   /**
-   * Enfileira follow-up no BullMQ (`jobId` = chave — dedupe; replay
+   * Enfileira follow-up na fila (`jobId` = chave — dedupe; replay
    * concorrente cai no CAS). Fire-and-forget: nunca quebra o request
-   * (o inline já persistiu FAILED + notificação; sem Redis o worker só
+   * (o inline já persistiu FAILED + notificação; sem fila o worker só
    * não existe e a reconciliação/tela cobre).
    */
   private async enqueueFollowUp(

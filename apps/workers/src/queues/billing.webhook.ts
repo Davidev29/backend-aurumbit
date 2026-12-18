@@ -5,7 +5,7 @@
 //   → move p/ `billing.dlq` preservando o eventId original (replay manual).
 // - Efeito real (BillingFlowService.applyAsaasWebhook / BillingService) é
 //   injetado via `applyEnvelope` (POST interno idempotente na API); este
-//   handler é testável sem Redis/PG.
+//   handler é testável sem banco externo.
 // - Métricas `billing.webhook.*` a cada desfecho.
 
 import { z } from 'zod';
