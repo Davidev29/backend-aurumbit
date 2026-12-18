@@ -51,7 +51,7 @@ npm --prefix apps/workers run build && npm --prefix apps/admin run build
 - **Reconciliação manual:** worker recon tick ou `POST /v1/billing/webhooks/recon-apply` interno.
 - **Projeções:** `GET /v1/finance/projections?scope=&ref=&tz=` (hit 200 / miss 202+jobId → `GET jobs/:jobId`), `POST recompute` (manage).
 - **Reveal chave:** `POST /v1/licenses/:id/reveal {reason}` (license.read+MFA+10/h+audit).
-- **Backup:** cópia consistente do arquivo SQLite (`prisma/sqlite/aurumbit.db`) com envio externo cifrado e restore drill recorrente (script em consolidação).
+- **Backup:** `deploy/scripts/sqlite-backup.sh` (cópia consistente do arquivo SQLite via `VACUUM INTO` + `integrity_check`, retenção local); envio externo cifrado e restore drill no cron de ops.
 - **Carga:** `node deploy/load/smoke.js --base http://localhost:3000` (live/ready/metrics + p99 check-access TODO k6).
 - **Catálogo de plataformas (fonte única):** editar `libs/contracts/src/products.catalog.json` e rodar `pnpm catalog:sync` (deriva o artefato do contrato; api/admin/portal importam `@aurum-bit/contracts` via `workspace:*` — sem cópia por app); arte nova vai em `ASSETS/tags/*` → `python tools/build-tag-icons.py`. O CI reprova drift, cópia local por app e ícone órfão com `pnpm catalog:check`.
 

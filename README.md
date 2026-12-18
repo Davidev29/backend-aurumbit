@@ -2,7 +2,7 @@
 
 [![Status](https://img.shields.io/badge/status-Fases%201%E2%80%939%20entregues-brightgreen)](./.planning/STATE.md)
 [![API](https://img.shields.io/badge/API-v1-blue)](./docs/API.md)
-[![Tests](https://img.shields.io/badge/tests-666%2F666-brightgreen)](./docs/CI-VERDE.md)
+[![Tests](https://img.shields.io/badge/tests-690%2F690-brightgreen)](./docs/CI-VERDE.md)
 [![Spec](https://img.shields.io/badge/OpenAPI-3.1-orange)](./docs/openapi.yaml)
 [![Docs](https://img.shields.io/badge/swagger-%2Fdocs-informational)](http://localhost:3000/docs)
 
@@ -18,7 +18,7 @@
 
 O Aurum Bit é a plataforma que vende, licencia, cobra e sustenta os produtos Aurum (Windows / Mac / Web / App). Este repositório contém **tudo que roda o negócio**: API, workers assíncronos, painel administrativo, portal público com área do cliente, banco SQLite único via Prisma (`prisma/sqlite`, com os 9 domínios lógicos no mesmo schema) e fila durável em `node:sqlite`, com deploy nativo em VPS.
 
-**Estado:** API unit **666/666** (60 suites) e e2e **42** verdes; fila SQLite coberta por 10 testes (claim, retry, DLQ, singleton, cron). O port dos módulos para Prisma/SQLite segue a tabela em [`prisma/sqlite/README.md`](prisma/sqlite/README.md).
+**Estado:** API unit **690/690** (62 suites) e e2e **45/45** verdes; fila SQLite coberta por 10 testes (claim, retry, DLQ, singleton, cron). Banco e fila são o mesmo arquivo SQLite — detalhes em [`prisma/sqlite/README.md`](prisma/sqlite/README.md).
 
 ```text
 Win / Mac / Web / App ──HTTPS──┐
@@ -393,7 +393,7 @@ bash deploy/scripts/smoke-prod.sh            # checks TAP
 pnpm sqlite:migrate                          # em prod: prisma migrate deploy --schema prisma/sqlite/schema.prisma
 ```
 
-**Backup:** o alvo é o arquivo SQLite (`prisma/sqlite/aurumbit.db`) copiado de forma consistente com WAL, cifrado e enviado off-VPS, com drill de restore recorrente (script em consolidação junto do deploy).
+**Backup:** `deploy/scripts/sqlite-backup.sh` copia o arquivo SQLite de forma consistente com WAL (`VACUUM INTO` + `integrity_check`), comprime/cifra e aplica retenção; o envio off-VPS e o dead-man ficam no cron. Drill de restore recorrente antes de confiar no backup.
 
 **Gates antes do corte de DNS:** TTL 300 com 24–48 h de antecedência, SPF/DKIM/DMARC da Resend, `curl --resolve` verde na VPS, primeira cobrança em valor mínimo com estorno, `LICENSE_MASTER_KEY_PATH` (arquivo 0600) com cópia cifrada off-VPS **antes** da primeira licença (perdê-la é irreversível), purge só com restore recorrente verde. Rollback: tag SHA anterior + reload Caddy + restart systemd + rollback DNS (minutos). Runbook executável por terceiro: [`docs/RUNBOOKS/deploy.md`](docs/RUNBOOKS/deploy.md).
 
@@ -404,10 +404,10 @@ pnpm sqlite:migrate                          # em prod: prisma migrate deploy --
 | Gate | Resultado verificado |
 |---|---|
 | Builds `api` + `workers` + `admin` + `portal (tsc)` | PASS |
-| Unit API | **666/666** (60 suites) |
+| Unit API | **690/690** (62 suites) |
 | Fila SQLite | **10/10** (claim, retry, DLQ, singleton, cron) |
 | Worker | **5/5** (node:test `licensing.issue`: issue → duplicate, DLQ, retry) |
-| E2E API | **42/42** (licensing, offline, billing, finance flows) |
+| E2E API | **45/45** (licensing, offline, billing, finance flows, append-only) |
 | Infra como código | `bash -n` dos scripts · `prisma validate` 9/9 no CI |
 | Tracer (T0) | Vitrine via API + teste negativo anti-mock (sem API → 502 visível) |
 | Tracer comercial (T0) | `ONE_TIME` fim a fim: checkout PENDING → confirmado 2× mesmo `eventId` → 1 licença `lifetime` → `DESKTOP ALLOW` / `WEB CHANNEL_MISMATCH` → 2ª entrega DUPLICATE |

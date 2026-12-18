@@ -7,19 +7,20 @@
 ## 1. Portão local obrigatório (antes de qualquer commit)
 
 ```bash
-bash deploy/scripts/prisma-validate.sh          # 9/9 schemas
+pnpm sqlite:generate                            # Prisma Client do schema único (não versionado)
+bash deploy/scripts/prisma-validate.sh          # 9/9 schemas de domínio
 pnpm gates:check                                # cobertura de gates por workspace (turbo não pode ser "fantasma")
 pnpm catalog:check                              # catálogo de plataformas: drift do artefato + workspace:* + ícone órfão
 pnpm turbo run lint typecheck test build --continue   # 12/12 workspaces, inclui as 4 apps
-pnpm test:e2e                                   # api: AppModule real via HTTP — 42 testes (repos em memória)
+pnpm test:e2e                                   # api: AppModule real via HTTP + SQLite
 bash -n deploy/scripts/*.sh                     # sintaxe de todos os scripts
 "$BIN/trivy.exe" fs --severity HIGH,CRITICAL --exit-code 1 --no-progress .   # mesmo binário do CI
 gitleaks detect --redact --exit-code=2 --no-git # mesma versão do CI (8.24.3)
 ```
 
 Nenhum push com portão local vermelho. Exceção só para gates que exigem
-rede ou serviço externo (clone-ready) — esses são validados no primeiro CI e
-corrigidos em follow-up imediato, nunca "depois". O `test:e2e` (HTTP)
+rede ou serviço externo (smoke em alvo real) — esses são validados no primeiro
+CI e corrigidos em follow-up imediato, nunca "depois". O `test:e2e` (HTTP)
 roda local **e** no CI — não é exceção.
 
 ## 2. Regras que não se violam

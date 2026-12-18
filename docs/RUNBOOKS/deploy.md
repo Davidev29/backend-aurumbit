@@ -180,12 +180,18 @@ curl -fsS https://api.aurumbit.com/health/live
 ## 7. Backup do banco + dead-man
 
 Backup = DR, não cópia local. O banco é o arquivo SQLite
-(`prisma/sqlite/aurumbit.db`): copie de forma consistente com WAL
-(`sqlite3 ... ".backup"` ou `VACUUM INTO`), **cifre**, envie off-VPS
-(`rclone` → S3/B2) e retenha 14d. Inclua `.env` e a mestra de licença
-(`LICENSE_MASTER_KEY_PATH`) cifrados, com tamanho dos artefatos registrado.
-Dead-man switch (Healthchecks.io ou similar): o cron pinga ao final;
-sem ping em 24h → alerta.
+(`prisma/sqlite/aurumbit.db`): `deploy/scripts/sqlite-backup.sh` faz a cópia
+consistente com WAL (`VACUUM INTO`), roda `integrity_check`, comprime e (com
+`AGE_RECIPIENT`) cifra, aplicando retenção de 14d. O cron envia off-VPS
+(`rclone` → S3/B2) e inclui `.env` + a mestra de licença
+(`LICENSE_MASTER_KEY_PATH`) cifrados. Dead-man switch (Healthchecks.io ou
+similar): o cron pinga ao final; sem ping em 24h → alerta.
+
+```bash
+# crontab (usuário aurum): backup diário + envio externo
+15 3 * * * /opt/aurum/deploy/scripts/sqlite-backup.sh >> /var/log/aurum-backup.log 2>&1 && \
+  rclone sync /var/backups/aurum remote:aurum-backups/ && curl -fsS https://hc-ping.com/<uuid> || true
+```
 
 ```bash
 # Gate 8 — backup do dia local + remoto + probe semanal agendado:

@@ -50,29 +50,30 @@ caminho é relativo a `prisma/sqlite/`).
 | Persistência de e-mail | `apps/api/src/modules/communications/email.service.ts` | ✅ |
 | Relay de e-mail de auth | `apps/api/src/modules/communications/auth-email-relay.service.ts` | ✅ |
 | Health/readiness | `apps/api/src/health/health.controller.ts` | ✅ |
-| Retention | `apps/api/src/modules/retention` | próximo |
-| Support | `apps/api/src/modules/support` | próximo |
-| Outbox relay | `apps/api/src/common/outbox` | próximo |
-| Products/plans (core) | `apps/api/src/modules/products` | próximo |
-| Auth (repositório + sessão) | `apps/api/src/modules/auth` | próximo |
-| Access (contracts/bonus/sync/evaluator) | `apps/api/src/modules/access` | próximo |
-| Licensing (licenses/devices/offline/promotions) | `apps/api/src/modules/licensing` | próximo |
-| Finance (service/sync/automação/projeções/notificações) | `apps/api/src/modules/finance` | próximo |
-| Billing (service/webhook/reconcile) | `apps/api/src/modules/billing` | próximo |
+| Retention | `apps/api/src/modules/retention` | ✅ |
+| Support | `apps/api/src/modules/support` | ✅ |
+| Outbox relay | `apps/api/src/common/outbox` | ✅ |
+| Products/plans (core) | `apps/api/src/modules/products` | ✅ |
+| Auth (repositório + sessão) | `apps/api/src/modules/auth` | ✅ |
+| Access (contracts/bonus/sync/evaluator) | `apps/api/src/modules/access` | ✅ |
+| Licensing (licenses/devices/offline/promotions) | `apps/api/src/modules/licensing` | ✅ |
+| Finance (service/sync/automação/projeções/notificações) | `apps/api/src/modules/finance` | ✅ |
+| Billing (service/webhook/reconcile) | `apps/api/src/modules/billing` | ✅ |
 
 O padrão de spec de integração: `createTestDb()` aplica a migration num arquivo
 temporário e o serviço roda contra Prisma de verdade (sem mock de SQL).
 
 ## Próximos passos
 
-- Portar os módulos restantes da tabela acima para `PrismaService`.
-- Garantir `pnpm sqlite:generate` no CI antes de test/build (o client não é
-  versionado).
-- Deploy/CI/scripts e e2e rodando no runtime SQLite.
-- Backup/restore do arquivo SQLite (cópia consistente com WAL).
-- Auditoria append-only: SQLite não tem roles, então a proteção da trilha
-  precisa de triggers `BEFORE UPDATE/DELETE` (ou conexão read-only para leitura)
-  antes de considerar a trilha protegida.
+- Aposentar o tooling de migração por schema de domínio (`deploy/scripts`,
+  `deploy/init-*`, compose/pgbouncer) quando o deploy nativo estiver
+  consolidado.
+- Exercitar restore do backup (`deploy/scripts/sqlite-backup.sh`) num ambiente
+  limpo, em caráter recorrente.
+
+Já garantido: trilha append-only por triggers (`audit_*`), CI gerando o
+Prisma Client e validando o schema determinístico, deploy nativo migrando com
+`prisma migrate deploy`, e2e e smoke no runtime SQLite.
 
 ## Cuidados ao portar
 
