@@ -1,7 +1,7 @@
 import { dlqReadyStatus } from './health-dlq';
 
 describe('ready com DLQ (Fase 6)', () => {
-  it('sem pendentes → warn false (readiness só depende de PG+Redis)', () => {
+  it('sem pendentes → warn false (readiness só depende do banco)', () => {
     expect(dlqReadyStatus({})).toEqual({ pending: 0, perQueue: {}, warn: false });
   });
 

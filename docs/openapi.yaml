@@ -107,16 +107,16 @@ paths:
   /health/ready:
     get:
       tags: [Health]
-      summary: Readiness — checa Postgres e Redis (DLQ só avisa, nunca derruba)
+      summary: Readiness — checa o banco SQLite (DLQ só avisa, nunca derruba)
       security: []
       responses:
         "200":
-          description: Dependências de pé
+          description: Banco respondendo
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ReadyResponse" }
         "503":
-          description: Postgres e/ou Redis indisponíveis
+          description: Banco indisponível
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ReadyResponse" }
@@ -1250,14 +1250,14 @@ components:
       type: object
       properties:
         status: { type: string, enum: [ok, error] }
-        postgres: { type: string, enum: [up, down] }
-        redis: { type: string, enum: [up, down] }
+        database: { type: string, enum: [up, down] }
         dlq:
           type: object
           properties:
-            depth: { type: integer }
+            pending: { type: integer }
+            perQueue: { type: object, additionalProperties: { type: integer } }
             warn: { type: boolean }
-      required: [status, postgres, redis]
+      required: [status, database]
 
     RegisterRequest:
       type: object

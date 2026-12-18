@@ -53,15 +53,15 @@ export function emptyPage<T>(limit: number): Page<T> {
   return { data: [], meta: { nextCursor: null, limit } };
 }
 
-/** Health (espelha libs/observability health.ts — contrato público do smoke CI/CD). */
+/** Health (contrato público do smoke CI/CD). */
 export interface LiveResponse {
   status: "ok";
 }
 
 export interface ReadyResponse {
-  status: "ok" | "degraded";
-  postgres: "up" | "down";
-  redis: "up" | "down";
+  status: "ok" | "error";
+  database: "up" | "down";
+  dlq?: { pending: number; perQueue: Record<string, number>; warn: boolean };
 }
 
 /** Chave de licença mascarada (PROJECT §2: API/UI nunca expõem plaintext). */

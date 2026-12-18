@@ -4,7 +4,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 
 // Env de teste via ./setup-e2e.ts (setupFiles, antes dos imports).
-// Sem PG/Redis reais, /health/ready responde 503 (comportamento esperado e assertado abaixo).
+// /health/ready responde 200 quando o SQLite responde e 503 quando não responde.
 describe('Health (e2e)', () => {
   let app: INestApplication | undefined;
 
@@ -30,15 +30,15 @@ describe('Health (e2e)', () => {
     });
   });
 
-  it('/health/ready (GET) → 200|503 com envelope postgres/dlq', async () => {
+  it('/health/ready (GET) → 200|503 com envelope database/dlq', async () => {
     await request(app!.getHttpServer())
       .get('/health/ready')
       .expect((res) => {
         if (![200, 503].includes(res.status)) {
           throw new Error(`ready: status inesperado ${res.status}: ${JSON.stringify(res.body)}`);
         }
-        if (!('postgres' in (res.body ?? {})) || !('dlq' in (res.body ?? {}))) {
-          throw new Error(`ready: envelope sem postgres/dlq: ${JSON.stringify(res.body)}`);
+        if (!('database' in (res.body ?? {})) || !('dlq' in (res.body ?? {}))) {
+          throw new Error(`ready: envelope sem database/dlq: ${JSON.stringify(res.body)}`);
         }
       });
   });

@@ -1,31 +1,29 @@
 /**
- * Health checks — Fase 1, sem negócio.
- * Contratos consumidos por `apps/api` (T2) e pelo smoke do CI/CD:
+ * Health checks.
+ * Contratos do smoke de CI/CD:
  * - GET /health/live  → 200 { status: "ok" } (liveness, sem dependências)
- * - GET /health/ready → 200 { status, postgres, redis } ou 503 se down
+ * - GET /health/ready → 200 { status, database } ou 503 se o banco estiver fora
  */
 
 export type DependencyStatus = "up" | "down";
 
 export interface ReadyPayload {
-  status: "ok" | "degraded";
-  postgres: DependencyStatus;
-  redis: DependencyStatus;
+  status: "ok" | "error";
+  database: DependencyStatus;
 }
 
 export interface HealthChecker {
-  checkPostgres(): Promise<DependencyStatus>;
-  checkRedis(): Promise<DependencyStatus>;
+  checkDatabase(): Promise<DependencyStatus>;
 }
 
-export function buildReadyPayload(
-  postgres: DependencyStatus,
-  redis: DependencyStatus,
-): { httpStatus: 200 | 503; body: ReadyPayload } {
-  const ok = postgres === "up" && redis === "up";
+export function buildReadyPayload(database: DependencyStatus): {
+  httpStatus: 200 | 503;
+  body: ReadyPayload;
+} {
+  const ok = database === "up";
   return {
     httpStatus: ok ? 200 : 503,
-    body: { status: ok ? "ok" : "degraded", postgres, redis },
+    body: { status: ok ? "ok" : "error", database },
   };
 }
 
@@ -33,11 +31,8 @@ export async function buildReady(checker: HealthChecker): Promise<{
   httpStatus: 200 | 503;
   body: ReadyPayload;
 }> {
-  const [postgres, redis] = await Promise.all([
-    checker.checkPostgres().catch((): DependencyStatus => "down"),
-    checker.checkRedis().catch((): DependencyStatus => "down"),
-  ]);
-  return buildReadyPayload(postgres, redis);
+  const database = await checker.checkDatabase().catch((): DependencyStatus => "down");
+  return buildReadyPayload(database);
 }
 
 export function buildLive(): { httpStatus: 200; body: { status: "ok" } } {
