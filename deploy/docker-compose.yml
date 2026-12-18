@@ -107,17 +107,6 @@ services:
       # O .env da raiz usa `localhost` p/ ferramentas do HOST (migrate/seed);
       # aqui vão fixos de container. Senhas: defaults dev fracos; prod via .env.prod.
       DATABASE_URL: postgresql://app_auth:${APP_AUTH_PASSWORD:-dev_auth_pw}@pgbouncer:6432/aurumbit?schema=auth&pgbouncer=true&connection_limit=20
-      DATABASE_URL_AUTH: postgresql://app_auth:${APP_AUTH_PASSWORD:-dev_auth_pw}@pgbouncer:6432/aurumbit?schema=auth&pgbouncer=true&connection_limit=20
-      DATABASE_URL_CUSTOMERS: postgresql://app_customers:${APP_CUSTOMERS_PASSWORD:-dev_customers_pw}@pgbouncer:6432/aurumbit?schema=customers&pgbouncer=true&connection_limit=15
-      DATABASE_URL_PRODUCTS: postgresql://app_products:${APP_PRODUCTS_PASSWORD:-dev_products_pw}@pgbouncer:6432/aurumbit?schema=products&pgbouncer=true&connection_limit=15
-      DATABASE_URL_ACCESS: postgresql://app_access:${APP_ACCESS_PASSWORD:-dev_access_pw}@pgbouncer:6432/aurumbit?schema=access&pgbouncer=true&connection_limit=20
-      DATABASE_URL_LICENSING: postgresql://app_licensing:${APP_LICENSING_PASSWORD:-dev_licensing_pw}@postgres:5432/aurumbit?schema=licensing&connection_limit=20
-      DATABASE_URL_BILLING: postgresql://app_billing:${APP_BILLING_PASSWORD:-dev_billing_pw}@pgbouncer:6432/aurumbit?schema=billing&pgbouncer=true&connection_limit=15
-      DATABASE_URL_FINANCE: postgresql://app_finance:${APP_FINANCE_PASSWORD:-dev_finance_pw}@pgbouncer:6432/aurumbit?schema=finance&pgbouncer=true&connection_limit=10
-      DATABASE_URL_AUDIT: postgresql://app_audit_append:${APP_AUDIT_APPEND_PASSWORD:-dev_audit_append_pw}@pgbouncer:6432/aurumbit?schema=audit&pgbouncer=true&connection_limit=10
-      DATABASE_URL_COMMUNICATIONS: postgresql://app_communications:${APP_COMMUNICATIONS_PASSWORD:-dev_comms_pw}@pgbouncer:6432/aurumbit?schema=communications&pgbouncer=true&connection_limit=15
-      DATABASE_URL_FINANCE_REPORTS: postgresql://app_finance_reports:${APP_FINANCE_REPORTS_PASSWORD:-dev_finrep_pw}@pgbouncer:6432/aurumbit?schema=finance&pgbouncer=true&connection_limit=5
-      DATABASE_URL_AUDIT_READ: postgresql://app_audit_read:${APP_AUDIT_READ_PASSWORD:-dev_audit_read_pw}@pgbouncer:6432/aurumbit?schema=audit&pgbouncer=true&connection_limit=5
       # Fallback da fila durável (a fila roda em SQLite: queue_*): direto no
       # Postgres (sem pooling de sessão, como o licensing) com a role app_queue.
       DATABASE_URL_QUEUE: postgresql://app_queue:${APP_QUEUE_PASSWORD:-dev_queue_pw}@postgres:5432/aurumbit?schema=queue&connection_limit=10
@@ -168,17 +157,6 @@ services:
       # Banco consolidado (ver nota no servico api): roles via pgbouncer,
       # licensing direto (bypass h1), migrator fora daqui.
       DATABASE_URL: postgresql://app_auth:${APP_AUTH_PASSWORD:-dev_auth_pw}@pgbouncer:6432/aurumbit?schema=auth&pgbouncer=true&connection_limit=20
-      DATABASE_URL_AUTH: postgresql://app_auth:${APP_AUTH_PASSWORD:-dev_auth_pw}@pgbouncer:6432/aurumbit?schema=auth&pgbouncer=true&connection_limit=20
-      DATABASE_URL_CUSTOMERS: postgresql://app_customers:${APP_CUSTOMERS_PASSWORD:-dev_customers_pw}@pgbouncer:6432/aurumbit?schema=customers&pgbouncer=true&connection_limit=15
-      DATABASE_URL_PRODUCTS: postgresql://app_products:${APP_PRODUCTS_PASSWORD:-dev_products_pw}@pgbouncer:6432/aurumbit?schema=products&pgbouncer=true&connection_limit=15
-      DATABASE_URL_ACCESS: postgresql://app_access:${APP_ACCESS_PASSWORD:-dev_access_pw}@pgbouncer:6432/aurumbit?schema=access&pgbouncer=true&connection_limit=20
-      DATABASE_URL_LICENSING: postgresql://app_licensing:${APP_LICENSING_PASSWORD:-dev_licensing_pw}@postgres:5432/aurumbit?schema=licensing&connection_limit=20
-      DATABASE_URL_BILLING: postgresql://app_billing:${APP_BILLING_PASSWORD:-dev_billing_pw}@pgbouncer:6432/aurumbit?schema=billing&pgbouncer=true&connection_limit=15
-      DATABASE_URL_FINANCE: postgresql://app_finance:${APP_FINANCE_PASSWORD:-dev_finance_pw}@pgbouncer:6432/aurumbit?schema=finance&pgbouncer=true&connection_limit=10
-      DATABASE_URL_AUDIT: postgresql://app_audit_append:${APP_AUDIT_APPEND_PASSWORD:-dev_audit_append_pw}@pgbouncer:6432/aurumbit?schema=audit&pgbouncer=true&connection_limit=10
-      DATABASE_URL_COMMUNICATIONS: postgresql://app_communications:${APP_COMMUNICATIONS_PASSWORD:-dev_comms_pw}@pgbouncer:6432/aurumbit?schema=communications&pgbouncer=true&connection_limit=15
-      DATABASE_URL_FINANCE_REPORTS: postgresql://app_finance_reports:${APP_FINANCE_REPORTS_PASSWORD:-dev_finrep_pw}@pgbouncer:6432/aurumbit?schema=finance&pgbouncer=true&connection_limit=5
-      DATABASE_URL_AUDIT_READ: postgresql://app_audit_read:${APP_AUDIT_READ_PASSWORD:-dev_audit_read_pw}@pgbouncer:6432/aurumbit?schema=audit&pgbouncer=true&connection_limit=5
       DATABASE_URL_QUEUE: postgresql://app_queue:${APP_QUEUE_PASSWORD:-dev_queue_pw}@postgres:5432/aurumbit?schema=queue&connection_limit=10
       SMTP_HOST: ${SMTP_HOST:-mailhog}
       SMTP_PORT: ${SMTP_PORT:-1025}

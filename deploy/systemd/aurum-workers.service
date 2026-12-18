@@ -1,7 +1,6 @@
 [Unit]
 Description=Aurum Bit workers (Postgres queue)
-After=network.target postgresql.service aurum-api.service
-Requires=postgresql.service
+After=network.target aurum-api.service
 
 [Service]
 Type=simple

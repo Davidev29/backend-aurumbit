@@ -144,17 +144,6 @@ APP_FINANCE_REPORTS_PASSWORD=${APP_FINANCE_REPORTS_PASSWORD}
 APP_AUDIT_READ_PASSWORD=${APP_AUDIT_READ_PASSWORD}
 APP_QUEUE_PASSWORD=${APP_QUEUE_PASSWORD}
 
-DATABASE_URL_AUTH=postgresql://app_auth:${APP_AUTH_PASSWORD}@localhost:6432/aurumbit?schema=auth&pgbouncer=true&connection_limit=20
-DATABASE_URL_CUSTOMERS=postgresql://app_customers:${APP_CUSTOMERS_PASSWORD}@localhost:6432/aurumbit?schema=customers&pgbouncer=true&connection_limit=15
-DATABASE_URL_PRODUCTS=postgresql://app_products:${APP_PRODUCTS_PASSWORD}@localhost:6432/aurumbit?schema=products&pgbouncer=true&connection_limit=15
-DATABASE_URL_ACCESS=postgresql://app_access:${APP_ACCESS_PASSWORD}@localhost:6432/aurumbit?schema=access&pgbouncer=true&connection_limit=20
-DATABASE_URL_LICENSING=postgresql://app_licensing:${APP_LICENSING_PASSWORD}@localhost:5432/aurumbit?schema=licensing&connection_limit=20
-DATABASE_URL_BILLING=postgresql://app_billing:${APP_BILLING_PASSWORD}@localhost:6432/aurumbit?schema=billing&pgbouncer=true&connection_limit=15
-DATABASE_URL_FINANCE=postgresql://app_finance:${APP_FINANCE_PASSWORD}@localhost:6432/aurumbit?schema=finance&pgbouncer=true&connection_limit=10
-DATABASE_URL_AUDIT=postgresql://app_audit_append:${APP_AUDIT_APPEND_PASSWORD}@localhost:6432/aurumbit?schema=audit&pgbouncer=true&connection_limit=10
-DATABASE_URL_COMMUNICATIONS=postgresql://app_communications:${APP_COMMUNICATIONS_PASSWORD}@localhost:6432/aurumbit?schema=communications&pgbouncer=true&connection_limit=15
-DATABASE_URL_FINANCE_REPORTS=postgresql://app_finance_reports:${APP_FINANCE_REPORTS_PASSWORD}@localhost:6432/aurumbit?schema=finance&pgbouncer=true&connection_limit=5
-DATABASE_URL_AUDIT_READ=postgresql://app_audit_read:${APP_AUDIT_READ_PASSWORD}@localhost:6432/aurumbit?schema=audit&pgbouncer=true&connection_limit=5
 DATABASE_URL_QUEUE=postgresql://app_queue:${APP_QUEUE_PASSWORD}@localhost:5432/aurumbit?schema=queue&connection_limit=10
 MIGRATOR_DATABASE_URL=postgresql://migrator:${MIGRATOR_PASSWORD}@localhost:5432/aurumbit
 DATABASE_URL=postgresql://app_auth:${APP_AUTH_PASSWORD}@localhost:6432/aurumbit?schema=auth&pgbouncer=true&connection_limit=20

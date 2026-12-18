@@ -88,15 +88,6 @@ services:
       # com ?schema=<dom> = ponte até E4 reescrever o migrate-all.sh.
       MIGRATOR_DATABASE_URL: postgresql://migrator:${MIGRATOR_PASSWORD:-dev_migrator_pw}@postgres:5432/aurumbit
       DATABASE_URL: postgresql://migrator:${MIGRATOR_PASSWORD:-dev_migrator_pw}@postgres:5432/aurumbit?schema=auth
-      DATABASE_URL_AUTH: postgresql://migrator:${MIGRATOR_PASSWORD:-dev_migrator_pw}@postgres:5432/aurumbit?schema=auth
-      DATABASE_URL_CUSTOMERS: postgresql://migrator:${MIGRATOR_PASSWORD:-dev_migrator_pw}@postgres:5432/aurumbit?schema=customers
-      DATABASE_URL_PRODUCTS: postgresql://migrator:${MIGRATOR_PASSWORD:-dev_migrator_pw}@postgres:5432/aurumbit?schema=products
-      DATABASE_URL_ACCESS: postgresql://migrator:${MIGRATOR_PASSWORD:-dev_migrator_pw}@postgres:5432/aurumbit?schema=access
-      DATABASE_URL_LICENSING: postgresql://migrator:${MIGRATOR_PASSWORD:-dev_migrator_pw}@postgres:5432/aurumbit?schema=licensing
-      DATABASE_URL_BILLING: postgresql://migrator:${MIGRATOR_PASSWORD:-dev_migrator_pw}@postgres:5432/aurumbit?schema=billing
-      DATABASE_URL_FINANCE: postgresql://migrator:${MIGRATOR_PASSWORD:-dev_migrator_pw}@postgres:5432/aurumbit?schema=finance
-      DATABASE_URL_AUDIT: postgresql://migrator:${MIGRATOR_PASSWORD:-dev_migrator_pw}@postgres:5432/aurumbit?schema=audit
-      DATABASE_URL_COMMUNICATIONS: postgresql://migrator:${MIGRATOR_PASSWORD:-dev_migrator_pw}@postgres:5432/aurumbit?schema=communications
     volumes: # montes mínimos p/ o script achar ROOT/prisma (sem montar o .env).
       - ../prisma:/repo/prisma:ro
       - ./scripts/migrate-all.sh:/repo/deploy/scripts/migrate-all.sh:ro
