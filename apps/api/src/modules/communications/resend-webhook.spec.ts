@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
+import { createTestDb } from '../../common/testing/sqlite-test-db';
 import { CommunicationsController } from './communications.controller';
-import { EmailService, redactEmailVars, type EmailRow } from './email.service';
+import { EmailService, redactEmailVars } from './email.service';
 import {
   parseResendWebhook,
   resolveDeliveryStatus,
@@ -8,59 +9,7 @@ import {
   verifyResendWebhookSignature,
 } from './resend-webhook';
 
-// Pool fake: despacha por prefixo do SQL (sem PG).
-function makeFakePool() {
-  const queries: string[] = [];
-  const state = {
-    insertEmailRows: [] as Array<Record<string, unknown>>,
-    selectEmailByEvent: null as EmailRow | null,
-    selectEmailByResend: null as EmailRow | null,
-    insertReceiptRows: [] as Array<Record<string, unknown>>,
-  };
-  const pool = {
-    query: jest.fn(async (sql: string, params: unknown[]) => {
-      queries.push(sql);
-      if (sql.startsWith('INSERT INTO email_messages')) {
-        const row = { status: 'QUEUED' };
-        state.insertEmailRows.push({ params });
-        return { rows: [row] };
-      }
-      if (sql.startsWith('INSERT INTO webhook_receipts')) {
-        const dup = state.insertReceiptRows.some(
-          (r) => (r.params as unknown[])[1] === (params as unknown[])[1],
-        );
-        if (dup) return { rows: [] };
-        state.insertReceiptRows.push({ params });
-        return { rows: [{ id: 'wr_1' }] };
-      }
-      if (sql.includes('FROM email_messages WHERE "eventId"')) {
-        return { rows: state.selectEmailByEvent ? [state.selectEmailByEvent] : [] };
-      }
-      if (sql.includes('FROM email_messages WHERE "resendId"')) {
-        return { rows: state.selectEmailByResend ? [state.selectEmailByResend] : [] };
-      }
-      return { rows: [], rowCount: 1 };
-    }),
-  };
-  return { pool, queries, state };
-}
-
-function row(partial: Partial<EmailRow>): EmailRow {
-  return {
-    id: 'em_1',
-    eventId: 'evt-1',
-    correlationId: null,
-    recipientHash: 'h',
-    recipientMasked: 'd***@example.com',
-    template: 'payment-confirmed',
-    templateVersion: 'v1',
-    resendId: 're_123',
-    status: 'SENT',
-    attempts: 1,
-    lastError: null,
-    ...partial,
-  };
-}
+jest.setTimeout(30_000);
 
 describe('resend-webhook (assinatura + parse + transições)', () => {
   const secret = `whsec_${randomBytes(32).toString('base64')}`;
@@ -109,36 +58,67 @@ describe('resend-webhook (assinatura + parse + transições)', () => {
   });
 
   it('requestEmail: insert → true; conflito → false com status existente (sem reenvio)', async () => {
-    const { pool } = makeFakePool();
-    const svc = new EmailService(pool as unknown as import('pg').Pool);
-    const first = await svc.requestEmail({
-      eventId: 'evt-abc-123',
-      to: 'User@Example.com',
-      template: 'verify-email',
-      vars: { actionUrl: 'https://x', expiresInMinutes: 30 },
-    });
-    expect(first).toEqual({ inserted: true, status: 'QUEUED' });
-    const insertSql = (pool.query as jest.Mock).mock.calls[0][0] as string;
-    expect(insertSql).toContain('ON CONFLICT ("eventId") DO NOTHING');
-    const sentParams = (pool.query as jest.Mock).mock.calls[0][1] as unknown[];
-    expect(sentParams).not.toContain('User@Example.com'); // cru nunca persiste
+    const db = await createTestDb();
+    try {
+      const svc = new EmailService(db.prisma);
+      const input = {
+        eventId: 'evt-abc-123',
+        to: 'User@Example.com',
+        template: 'verify-email',
+        vars: { actionUrl: 'https://x', expiresInMinutes: 30 },
+      } as const;
+      const first = await svc.requestEmail(input);
+      expect(first).toEqual({ inserted: true, status: 'QUEUED' });
+
+      const saved = await db.prisma.communicationsEmailMessage.findUnique({
+        where: { eventId: input.eventId },
+      });
+      expect(saved).not.toBeNull();
+      // cru nunca persiste: só hash + máscara
+      expect(JSON.stringify(saved)).not.toContain('User@Example.com');
+
+      expect(await svc.requestEmail(input)).toEqual({ inserted: false, status: 'QUEUED' });
+    } finally {
+      await db.cleanup();
+    }
   });
 
   it('applyResendStatus nunca regride terminal (SENT não sobrescreve BOUNCED)', async () => {
-    const { pool, queries, state } = makeFakePool();
-    const svc = new EmailService(pool as unknown as import('pg').Pool);
-    state.selectEmailByResend = row({ status: 'BOUNCED' });
-    const noRegress = await svc.applyResendStatus('re_123', 'SENT');
-    expect(noRegress).toEqual({ found: true, updated: false, previous: 'BOUNCED' });
-    expect(queries.some((q) => q.startsWith('UPDATE email_messages'))).toBe(false);
+    const db = await createTestDb();
+    try {
+      const svc = new EmailService(db.prisma);
+      const base = {
+        eventId: 'evt-1',
+        recipientHash: 'h',
+        recipientMasked: 'd***@example.com',
+        template: 'verify-email',
+      } as const;
+      await db.prisma.communicationsEmailMessage.create({
+        data: { ...base, resendId: 're_123', status: 'BOUNCED' },
+      });
 
-    state.selectEmailByResend = row({ status: 'SENT' });
-    const bounce = await svc.applyResendStatus('re_123', 'BOUNCED');
-    expect(bounce.updated).toBe(true);
-    expect(queries.some((q) => q.startsWith('UPDATE email_messages'))).toBe(true);
+      expect(await svc.applyResendStatus('re_123', 'SENT')).toEqual({
+        found: true,
+        updated: false,
+        previous: 'BOUNCED',
+      });
 
-    state.selectEmailByResend = null;
-    expect(await svc.applyResendStatus('re_zzz', 'BOUNCED')).toEqual({ found: false, updated: false });
+      await db.prisma.communicationsEmailMessage.update({
+        where: { resendId: 're_123' },
+        data: { status: 'SENT' },
+      });
+      expect(await svc.applyResendStatus('re_123', 'BOUNCED')).toEqual({
+        found: true,
+        updated: true,
+        previous: 'SENT',
+      });
+      const after = await db.prisma.communicationsEmailMessage.findUnique({ where: { resendId: 're_123' } });
+      expect(after?.status).toBe('BOUNCED');
+
+      expect(await svc.applyResendStatus('re_zzz', 'BOUNCED')).toEqual({ found: false, updated: false });
+    } finally {
+      await db.cleanup();
+    }
   });
 });
 

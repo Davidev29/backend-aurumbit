@@ -6,7 +6,7 @@ import {
   type EmailTransport,
 } from './email-sender.worker';
 
-// Fakes em memória (sem Redis/PG). O store replica a semântica do SQL:
+// Fakes em memória (sem banco externo). O store replica a semântica do SQL:
 // upsert por eventId (conflito → linha existente), terminal SENT dispensa envio.
 
 interface MemRow {

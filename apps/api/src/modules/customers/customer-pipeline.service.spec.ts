@@ -1,115 +1,128 @@
+import { createTestDb, type TestDb } from '../../common/testing/sqlite-test-db';
 import { CustomerPipelineService } from './customer-pipeline.service';
-import type { Pool } from 'pg';
 
-interface FakeQuery {
-  sql: string;
-  params?: unknown[];
-}
+// Integração real com SQLite: migration baseline num arquivo temporário e
+// serviço exercitado via Prisma Client (sem mocks de SQL).
+jest.setTimeout(30_000);
 
-function fakePool(rows: Array<Record<string, unknown>> = []): { pool: Pool; calls: FakeQuery[] } {
-  const calls: FakeQuery[] = [];
-  const pool = {
-    query: async (sql: string, params?: unknown[]) => {
-      calls.push({ sql, params });
-      if (/INSERT INTO customers\.customer_profiles/i.test(sql)) {
-        return { rows: [], rowCount: rows.length };
-      }
-      return { rows, rowCount: rows.length };
-    },
-  } as unknown as Pool;
-  return { pool, calls };
-}
+describe('CustomerPipelineService (SQLite real)', () => {
+  let db: TestDb;
+  let svc: CustomerPipelineService;
 
-const row = (over: Partial<Record<string, unknown>> = {}) => ({
-  id: 'prof-1',
-  identityId: 'ident-1',
-  name: '',
-  email: 'cliente@aurum.test',
-  stage: 'PROSPECT',
-  emailVerified: false,
-  registeredAt: '2026-10-17T10:00:00.000Z',
-  stageChangedAt: '2026-10-17T10:00:00.000Z',
-  ...over,
-});
-
-describe('CustomerPipelineService', () => {
-  it('list() sincroniza a projeção ANTES de ler (cadastro novo aparece sem passo manual)', async () => {
-    const { pool, calls } = fakePool([row()]);
-    const svc = new CustomerPipelineService(pool);
-    await svc.list();
-    expect(calls[0]!.sql).toMatch(/INSERT INTO customers\.customer_profiles/i);
-    expect(calls[1]!.sql).toMatch(/FROM customers\.customer_profiles p/i);
+  beforeAll(async () => {
+    db = await createTestDb();
+    svc = new CustomerPipelineService(db.prisma);
   });
 
-  it('upsert é monotônico: PROSPECT→ACTIVE, mas nunca rebaixa estágio comercial', () => {
-    // A regra está no próprio SQL (ON CONFLICT): garantimos por inspeção
-    // explícita, já que o comportamento depende do Postgres.
-    const { pool, calls } = fakePool();
-    const svc = new CustomerPipelineService(pool);
-    return svc.syncIdentities().then(() => {
-      const sql = calls[0]!.sql;
-      expect(sql).toMatch(/ON CONFLICT \(identity_id\) DO UPDATE SET/i);
-      expect(sql).toMatch(/status = 'PROSPECT'[\s\S]*EXCLUDED\.status = 'ACTIVE'/i);
-      // nenhum caminho rebaixa para PROSPECT fora do INSERT inicial
-      const updateTail = sql.slice(sql.indexOf('DO UPDATE SET'));
-      expect(updateTail).not.toMatch(/THEN 'PROSPECT'/i);
+  afterAll(async () => {
+    await db.cleanup();
+  });
+
+  beforeEach(async () => {
+    await db.prisma.customersCustomerProfile.deleteMany();
+    await db.prisma.authUserIdentity.deleteMany();
+  });
+
+  const identity = (id: string, over: Record<string, unknown> = {}) =>
+    db.prisma.authUserIdentity.create({
+      data: {
+        id,
+        email_norm: `${id}@aurum.test`,
+        email_display: `${id}@aurum.test`,
+        ...over,
+      },
     });
+
+  const profile = (identityId: string, over: Record<string, unknown> = {}) =>
+    db.prisma.customersCustomerProfile.create({
+      data: { kind: 'PF', identityId, email: `${identityId}@aurum.test`, ...over },
+    });
+
+  it('sync cria PROSPECT p/ identidade não verificada e ACTIVE p/ verificada', async () => {
+    await identity('u1', { status: 'PENDING_VERIFICATION' });
+    await identity('u2', { status: 'ACTIVE', email_verified_at: new Date('2026-10-17T10:00:00Z') });
+
+    const processed = await svc.syncIdentities();
+    expect(processed).toBe(2);
+
+    const rows = await db.prisma.customersCustomerProfile.findMany({ orderBy: { identityId: 'asc' } });
+    expect(rows.map((r) => r.status)).toEqual(['PROSPECT', 'ACTIVE']);
   });
 
-  it('mapeia linha: nome vazio cai para a parte local do e-mail', async () => {
-    const { pool } = fakePool([row({ name: '' })]);
-    const svc = new CustomerPipelineService(pool);
+  it('sync é monotônico: promove PROSPECT→ACTIVE, nunca rebaixa estágio comercial', async () => {
+    await identity('u3', { status: 'ACTIVE', email_verified_at: new Date() });
+    await profile('u3', { status: 'PROSPECT' });
+
+    await identity('u4', { status: 'ACTIVE', email_verified_at: new Date() });
+    await profile('u4', { status: 'SUSPENDED' });
+
+    await svc.syncIdentities();
+
+    const p3 = await db.prisma.customersCustomerProfile.findUnique({ where: { identityId: 'u3' } });
+    const p4 = await db.prisma.customersCustomerProfile.findUnique({ where: { identityId: 'u4' } });
+    expect(p3?.status).toBe('ACTIVE');
+    expect(p4?.status).toBe('SUSPENDED');
+  });
+
+  it('list mapeia linha: nome vazio cai para a parte local do e-mail', async () => {
+    await identity('u5', { status: 'ACTIVE', email_verified_at: new Date(), email_display: 'cliente@aurum.test' });
+    await profile('u5', { name: '', email: 'cliente@aurum.test' });
+
     const page = await svc.list();
-    expect(page.data[0]!.name).toBe('cliente');
+    expect(page.data[0]?.name).toBe('cliente');
+    expect(page.data[0]?.emailVerified).toBe(true);
+    expect(page.data[0]?.stage).toBe('ACTIVE');
   });
 
-  it('mapeia linha: nome preenchido é preservado', async () => {
-    const { pool } = fakePool([row({ name: 'Maria Souza', stage: 'ACTIVE', emailVerified: true })]);
-    const svc = new CustomerPipelineService(pool);
+  it('list preserva nome preenchido e estágio', async () => {
+    await identity('u6', { status: 'ACTIVE', email_verified_at: new Date() });
+    await profile('u6', { name: 'Maria Souza', status: 'ACTIVE' });
+
     const page = await svc.list();
-    expect(page.data[0]!.name).toBe('Maria Souza');
-    expect(page.data[0]!.stage).toBe('ACTIVE');
-    expect(page.data[0]!.emailVerified).toBe(true);
+    expect(page.data[0]?.name).toBe('Maria Souza');
+    expect(page.data[0]?.stage).toBe('ACTIVE');
   });
 
-  it('cursor: devolve nextCursor só quando há página seguinte', async () => {
-    const many = [row({ id: 'a' }), row({ id: 'b' }), row({ id: 'c' })];
-    const { pool } = fakePool(many);
-    const svc = new CustomerPipelineService(pool);
-    const page = await svc.list({ limit: 2 });
-    expect(page.data).toHaveLength(2);
-    expect(page.meta.nextCursor).toBe('b');
+  it('cursor: nextCursor só quando há página seguinte; última página = null', async () => {
+    for (const [i, id] of ['a', 'b', 'c'].entries()) {
+      await identity(id, { status: 'PENDING_VERIFICATION' });
+      await profile(id, { id, createdAt: new Date(Date.UTC(2026, 9, 17, 10, i)) });
+    }
+
+    const first = await svc.list({ limit: 2 });
+    expect(first.data).toHaveLength(2);
+    expect(first.meta.nextCursor).toBe('b');
+
+    const second = await svc.list({ limit: 2, cursor: first.meta.nextCursor });
+    expect(second.data).toHaveLength(1);
+    expect(second.meta.nextCursor).toBeNull();
   });
 
-  it('última página: nextCursor null', async () => {
-    const { pool } = fakePool([row({ id: 'z' })]);
-    const svc = new CustomerPipelineService(pool);
-    const page = await svc.list({ limit: 20 });
-    expect(page.meta.nextCursor).toBeNull();
+  it('filtros q e stage são aplicados', async () => {
+    await identity('u7', { status: 'ACTIVE', email_verified_at: new Date() });
+    await profile('u7', { name: 'Maria Souza', status: 'ACTIVE' });
+    await identity('u8', { status: 'PENDING_VERIFICATION' });
+    await profile('u8', { name: 'João Lima', status: 'PROSPECT' });
+
+    expect((await svc.list({ q: 'maria' })).data).toHaveLength(1);
+    expect((await svc.list({ stage: 'PROSPECT' })).data).toHaveLength(1);
+    expect((await svc.list({ q: '  ' })).data.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('filtros repassados: q, stage e cursor viram parâmetros do SQL', async () => {
-    const { pool, calls } = fakePool([row()]);
-    const svc = new CustomerPipelineService(pool);
-    await svc.list({ q: ' maria ', stage: 'ACTIVE', cursor: 'prof-9', limit: 5 });
-    const list = calls[1]!;
-    expect(list.params).toEqual(['ACTIVE', 'maria', 'prof-9', 6]); // limit+1 (deteção de hasMore)
+  it('limit é limitado a 100', async () => {
+    await identity('u9', { status: 'PENDING_VERIFICATION' });
+    await profile('u9');
+    const page = await svc.list({ limit: 999_999 });
+    expect(page.meta.limit).toBe(100);
   });
 
-  it('limit é limitado a 100 (no DoS de ?limit=999999)', async () => {
-    const { pool, calls } = fakePool([row()]);
-    const svc = new CustomerPipelineService(pool);
-    await svc.list({ limit: 999_999 });
-    expect(calls[1]!.params?.[3]).toBe(101);
-  });
+  it('countByStage: zeros para estágios ausentes', async () => {
+    await identity('u10', { status: 'PENDING_VERIFICATION' });
+    await profile('u10', { status: 'PROSPECT' });
+    await identity('u11', { status: 'ACTIVE', email_verified_at: new Date() });
+    await profile('u11', { status: 'ACTIVE' });
 
-  it('countByStage: zeros para estágios ausentes (cards não ficam undefined)', async () => {
-    const { pool } = fakePool([
-      { stage: 'PROSPECT', n: '2' },
-      { stage: 'ACTIVE', n: '5' },
-    ]);
-    const svc = new CustomerPipelineService(pool);
     const counts = await svc.countByStage();
-    expect(counts).toEqual({ PROSPECT: 2, PENDING_PAYMENT: 0, ACTIVE: 5, SUSPENDED: 0, CANCELLED: 0 });
+    expect(counts).toEqual({ PROSPECT: 1, PENDING_PAYMENT: 0, ACTIVE: 1, SUSPENDED: 0, CANCELLED: 0 });
   });
 });

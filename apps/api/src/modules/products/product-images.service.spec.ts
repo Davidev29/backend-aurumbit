@@ -2,13 +2,15 @@ import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { NotFoundException } from '@nestjs/common';
+import { createTestDb, type TestDb } from '../../common/testing/sqlite-test-db';
 import {
   MAX_IMAGE_BYTES,
   ProductImagesService,
   assertValidImage,
   extensionFor,
 } from './product-images.service';
-import { PRODUCTS_POOL } from './products-pool.provider';
+
+jest.setTimeout(30_000);
 
 describe('extensionFor/assertValidImage (upload: image/* até 5MB)', () => {
   it('aceita mimes da allowlist com a extensão correta', () => {
@@ -47,19 +49,29 @@ describe('extensionFor/assertValidImage (upload: image/* até 5MB)', () => {
   });
 });
 
-describe('ProductImagesService (disco + metadados)', () => {
-  let dir: string;
-  let query: jest.Mock;
+describe('ProductImagesService (SQLite real + disco)', () => {
+  let db: TestDb;
   let svc: ProductImagesService;
+  let dir: string;
   const prevDir = process.env.PRODUCT_IMAGES_DIR;
+
+  beforeAll(async () => {
+    db = await createTestDb();
+    svc = new ProductImagesService(db.prisma);
+  });
+
+  afterAll(async () => {
+    await db.cleanup();
+  });
 
   beforeEach(async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'prodimg-'));
     process.env.PRODUCT_IMAGES_DIR = dir;
-    query = jest.fn();
-    svc = new ProductImagesService({ query } as unknown as never);
-    // PRODUCTS_POOL token usado só p/ documentar a injeção real:
-    expect(PRODUCTS_POOL).toBe('PRODUCTS_POOL');
+    await db.prisma.productsProductImage.deleteMany();
+    await db.prisma.productsProduct.deleteMany();
+    await db.prisma.productsProduct.create({
+      data: { code: 'AURUM_X', name: 'Aurum X', slug: 'aurum-x' },
+    });
   });
 
   afterEach(async () => {
@@ -76,66 +88,77 @@ describe('ProductImagesService (disco + metadados)', () => {
   });
 
   it('save → arquivo `uuid+ext` no disco + linha; list monta url', async () => {
-    query
-      .mockResolvedValueOnce({ rows: [{ id: 'prod-1' }] })
-      .mockResolvedValueOnce({
-        rows: [
-          {
-            id: 'img-1',
-            filename: 'uuid-fake.png',
-            originalName: 'foto.png',
-            mime: 'image/png',
-            size_bytes: 4,
-            createdAt: new Date('2026-10-11T00:00:00.000Z'),
-          },
-        ],
-      });
-    // Força o filename do service p/ couvert determinístico via mock do INSERT:
     const saved = await svc.saveImage('AURUM_X', pngFile());
-    expect(saved.url).toBe('/v1/product-images/uuid-fake.png');
+    expect(saved.url).toBe(`/v1/product-images/${saved.filename}`);
+
     const onDisk = await fs.readdir(dir);
     expect(onDisk).toHaveLength(1);
     expect(onDisk[0]).toMatch(/^[0-9a-f-]{36}\.png$/);
-    const bytes = await fs.readFile(path.join(dir, onDisk[0]));
-    expect(bytes).toEqual(pngFile().buffer);
+    expect(await fs.readFile(path.join(dir, onDisk[0]))).toEqual(pngFile().buffer);
+
+    const list = await svc.listImages('AURUM_X');
+    expect(list).toHaveLength(1);
+    expect(list[0].id).toBe(saved.id);
+    expect(list[0].size).toBe(4);
+  });
+
+  it('save de produto inexistente → 404 sem tocar no disco', async () => {
+    await expect(svc.saveImage('NOPE', pngFile())).rejects.toBeInstanceOf(NotFoundException);
+    expect(await fs.readdir(dir)).toEqual([]);
   });
 
   it('save apaga o byte se o INSERT falhar', async () => {
-    query
-      .mockResolvedValueOnce({ rows: [{ id: 'prod-1' }] })
+    const spy = jest
+      .spyOn(db.prisma.productsProductImage, 'create')
       .mockRejectedValueOnce(new Error('db down'));
     await expect(svc.saveImage('AURUM_X', pngFile())).rejects.toThrow('db down');
     expect(await fs.readdir(dir)).toEqual([]);
+    spy.mockRestore();
   });
 
   it('remove: 404 se inexistente; existente apaga linha + arquivo', async () => {
-    query.mockResolvedValueOnce({ rows: [] });
     await expect(svc.removeImage('NOPE', 'img-x')).rejects.toBeInstanceOf(NotFoundException);
 
-    const filename = 'del-me.png';
-    await fs.writeFile(path.join(dir, filename), Buffer.from([1, 2]));
-    query
-      .mockResolvedValueOnce({ rows: [{ id: 'prod-1' }] })
-      .mockResolvedValueOnce({ rows: [{ filename }] });
-    await expect(svc.removeImage('AURUM_X', 'img-1')).resolves.toEqual({
-      id: 'img-1',
+    const saved = await svc.saveImage('AURUM_X', pngFile());
+    await expect(svc.removeImage('AURUM_X', saved.id)).resolves.toEqual({
+      id: saved.id,
       removed: true,
     });
     expect(await fs.readdir(dir)).toEqual([]);
+    expect(await db.prisma.productsProductImage.count()).toBe(0);
   });
 
   it('traversal: `../` e subpaths dão 404 sem tocar no banco', async () => {
+    const spy = jest.spyOn(db.prisma.productsProductImage, 'findUnique');
     await expect(svc.openImageStream('../secret.png')).rejects.toBeInstanceOf(NotFoundException);
     await expect(svc.openImageStream('sub/dir.png')).rejects.toBeInstanceOf(NotFoundException);
     await expect(svc.openImageStream('')).rejects.toBeInstanceOf(NotFoundException);
-    expect(query).not.toHaveBeenCalled();
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
   });
 
   it('stream: 404 se a linha não existe; 404 se o byte sumiu do disco', async () => {
-    query.mockResolvedValueOnce({ rows: [] });
     await expect(svc.openImageStream('ghost.png')).rejects.toBeInstanceOf(NotFoundException);
 
-    query.mockResolvedValueOnce({ rows: [{ mime: 'image/png', size_bytes: 4 }] });
+    await db.prisma.productsProductImage.create({
+      data: {
+        productId: (await db.prisma.productsProduct.findUnique({ where: { code: 'AURUM_X' } }))!.id,
+        filename: 'orphan.png',
+        originalName: 'orphan.png',
+        mime: 'image/png',
+        sizeBytes: 4,
+      },
+    });
     await expect(svc.openImageStream('orphan.png')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('stream: devolve mime/size e lê os bytes do disco', async () => {
+    const saved = await svc.saveImage('AURUM_X', pngFile());
+    const out = await svc.openImageStream(saved.filename);
+    expect(out.mime).toBe('image/png');
+    expect(out.size).toBe(4);
+    const chunks: Buffer[] = [];
+    for await (const chunk of out.stream) chunks.push(chunk as Buffer);
+    expect(Buffer.concat(chunks)).toEqual(pngFile().buffer);
   });
 });

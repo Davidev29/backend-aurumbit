@@ -1,17 +1,14 @@
 import { Module } from '@nestjs/common';
-import { Pool } from 'pg';
 import { AdminQueuesController } from './admin-queues.controller';
 import { AdminCustomersController } from './admin-customers.controller';
 import { CustomerPipelineService } from '../modules/customers/customer-pipeline.service';
-import { CUSTOMERS_POOL, createCustomersPool } from '../modules/customers/customers-pool.provider';
 import { STAFF_DIRECTORY, StaffGuard } from '../common/guards/staff.guard';
 import { getSharedAuthPool } from '../modules/auth/auth-pool.provider';
 import type { StaffDirectory } from '../common/guards/staff.guard';
 
 // Fase 6 (aditivo): agrupa endpoints administrativos (`/admin/*`, admin-only).
-// O funil de clientes (`/admin/customers`) precisa do pool do domínio
-// customers e do diretório de staff (resolução de e-mail p/ a allowlist).
-const customersPoolProvider = { provide: CUSTOMERS_POOL, useFactory: (): Pool => createCustomersPool() };
+// O funil de clientes (`/admin/customers`) usa o PrismaService global e o
+// diretório de staff (resolução de e-mail p/ a allowlist).
 
 /**
  * Diretório de staff via `auth.user_identities`: o JWT não carrega PII
@@ -37,7 +34,7 @@ const staffDirectoryProvider = {
 @Module({
   controllers: [AdminQueuesController, AdminCustomersController],
   imports: [],
-  providers: [customersPoolProvider, staffDirectoryProvider, CustomerPipelineService, StaffGuard],
+  providers: [staffDirectoryProvider, CustomerPipelineService, StaffGuard],
   exports: [CustomerPipelineService],
 })
 export class AdminModule {}

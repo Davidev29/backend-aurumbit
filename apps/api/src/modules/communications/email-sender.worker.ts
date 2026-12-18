@@ -11,7 +11,7 @@ import { renderTemplate } from './email-templates';
 // - Payload/vars inválidos ou template desconhecido → DLQ direto (poison;
 //   retry não ajuda). Falha transitória → throw p/ retry exponencial;
 //   esgotados os attempts → FAILED + DLQ preservando o eventId.
-// - Testável sem Redis/PG: store + transport + DLQ injetados via `deps`.
+// - Testável sem banco externo: store + transport + DLQ injetados via `deps`.
 
 export const SendJobSchema = z
   .object({
@@ -143,7 +143,7 @@ export async function handleEmailSendJob(job: EmailSendJobRef, deps: EmailSender
     const message = err instanceof Error ? err.message : String(err);
     const retryable = (err as { retryable?: boolean }).retryable !== false;
     const max = deps.maxAttempts ?? SEND_MAX_ATTEMPTS;
-    if (retryable && job.attemptsMade + 1 < max) throw err; // BullMQ reagenda (backoff exp)
+    if (retryable && job.attemptsMade + 1 < max) throw err; // a fila reagenda (backoff exp)
     try {
       await deps.store.markFailed(data.eventId, message);
     } catch {

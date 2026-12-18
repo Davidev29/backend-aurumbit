@@ -1,9 +1,9 @@
 // Filas do domínio communications (Fase 4, PROJECT.md §5).
-// - `jobId = eventId` em toda produção (dedupe BullMQ).
+// - `jobId = eventId` em toda produção (dedupe da fila).
 // - Retry exponencial 5x + DLQ `comm.email.dlq` (replay manual posterior
 //   preserva o eventId). Wiring no boot (apps/workers) é do workstream de
 //   workers; este módulo só define nomes/opções (sem I/O) + o handler puro
-//   `email-sender.worker.ts` (testável sem Redis/PG).
+//   `email-sender.worker.ts` (testável sem banco externo).
 
 export const COMM_QUEUES = {
   send: 'comm.email.send',

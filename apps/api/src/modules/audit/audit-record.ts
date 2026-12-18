@@ -62,7 +62,7 @@ const SAFE_METADATA_KEYS = new Set([
   'duplicate',
   'dryRun',
   'policy',
-  // Fase 6: correlação ponta-a-ponta (Outbox→BullMQ→Resend→Audit).
+  // Fase 6: correlação ponta-a-ponta (Outbox→fila→Resend→Audit).
   // `correlationId` nunca é PII nem segredo — só correlação (REQUIREMENTS §4).
   'correlationId',
 ]);

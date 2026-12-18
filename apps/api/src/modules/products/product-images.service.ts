@@ -1,15 +1,13 @@
 import {
   BadRequestException,
-  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { createReadStream, promises as fs } from 'node:fs';
 import * as path from 'node:path';
-import type { Pool } from 'pg';
+import { PrismaService } from '../../common/prisma/prisma.service';
 import { imageUrlOf, type ProductImageView } from './products.service';
-import { PRODUCTS_POOL } from './products-pool.provider';
 
 // Galeria em disco (VPS): metadados em `product_images`, bytes em
 // PRODUCT_IMAGES_DIR (default <cwd>/data/product-images; NUNCA no repo).
@@ -65,7 +63,7 @@ export function assertValidImage(file: UploadedImageFile): string {
 
 @Injectable()
 export class ProductImagesService {
-  constructor(@Inject(PRODUCTS_POOL) private readonly pool: Pool) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   private dir(): string {
     return resolveImagesDir();
@@ -73,26 +71,36 @@ export class ProductImagesService {
 
   async saveImage(code: string, file: UploadedImageFile): Promise<ProductImageView> {
     const ext = assertValidImage(file);
-    const { rows } = await this.pool.query(`SELECT id FROM products WHERE code = $1`, [code]);
-    if (rows.length === 0) throw new NotFoundException(`product ${code} não encontrado`);
+    const product = await this.prisma.productsProduct.findUnique({ where: { code }, select: { id: true } });
+    if (!product) throw new NotFoundException(`product ${code} não encontrado`);
     const filename = `${randomUUID()}${ext}`;
     const dir = this.dir();
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(path.join(dir, filename), file.buffer);
     try {
-      const ins = await this.pool.query(
-        `INSERT INTO product_images (id, product_id, filename, original_name, mime, size_bytes, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, now())
-         RETURNING id, filename, original_name AS "originalName", mime, size_bytes, created_at AS "createdAt"`,
-        [randomUUID(), rows[0].id, filename, file.originalname.slice(0, 255), file.mimetype, file.size],
-      );
-      const r = ins.rows[0];
+      const r = await this.prisma.productsProductImage.create({
+        data: {
+          productId: product.id,
+          filename,
+          originalName: file.originalname.slice(0, 255),
+          mime: file.mimetype,
+          sizeBytes: file.size,
+        },
+        select: {
+          id: true,
+          filename: true,
+          originalName: true,
+          mime: true,
+          sizeBytes: true,
+          createdAt: true,
+        },
+      });
       return {
         id: r.id,
         filename: r.filename,
         originalName: r.originalName,
         mime: r.mime,
-        size: r.size_bytes,
+        size: r.sizeBytes,
         url: imageUrlOf(r.filename),
         createdAt: r.createdAt,
       };
@@ -103,34 +111,33 @@ export class ProductImagesService {
   }
 
   async listImages(code: string): Promise<ProductImageView[]> {
-    const { rows } = await this.pool.query(`SELECT id FROM products WHERE code = $1`, [code]);
-    if (rows.length === 0) throw new NotFoundException(`product ${code} não encontrado`);
-    const imgs = await this.pool.query(
-      `SELECT id, filename, original_name AS "originalName", mime,
-        size_bytes, created_at AS "createdAt"
-       FROM product_images WHERE product_id = $1 ORDER BY created_at ASC`,
-      [rows[0].id],
-    );
-    return imgs.rows.map((r) => ({
+    const product = await this.prisma.productsProduct.findUnique({ where: { code }, select: { id: true } });
+    if (!product) throw new NotFoundException(`product ${code} não encontrado`);
+    const imgs = await this.prisma.productsProductImage.findMany({
+      where: { productId: product.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    return imgs.map((r) => ({
       id: r.id,
       filename: r.filename,
       originalName: r.originalName,
       mime: r.mime,
-      size: r.size_bytes,
+      size: r.sizeBytes,
       url: imageUrlOf(r.filename),
       createdAt: r.createdAt,
     }));
   }
 
   async removeImage(code: string, id: string): Promise<{ id: string; removed: boolean }> {
-    const { rows } = await this.pool.query(`SELECT id FROM products WHERE code = $1`, [code]);
-    if (rows.length === 0) throw new NotFoundException(`product ${code} não encontrado`);
-    const del = await this.pool.query(
-      `DELETE FROM product_images WHERE id = $1 AND product_id = $2 RETURNING filename`,
-      [id, rows[0].id],
-    );
-    if (del.rows.length === 0) throw new NotFoundException(`image ${id} não encontrada`);
-    await fs.unlink(path.join(this.dir(), path.basename(del.rows[0].filename))).catch(() => undefined);
+    const product = await this.prisma.productsProduct.findUnique({ where: { code }, select: { id: true } });
+    if (!product) throw new NotFoundException(`product ${code} não encontrado`);
+    const img = await this.prisma.productsProductImage.findFirst({
+      where: { id, productId: product.id },
+      select: { filename: true },
+    });
+    if (!img) throw new NotFoundException(`image ${id} não encontrada`);
+    await this.prisma.productsProductImage.delete({ where: { id } });
+    await fs.unlink(path.join(this.dir(), path.basename(img.filename))).catch(() => undefined);
     return { id, removed: true };
   }
 
@@ -144,17 +151,17 @@ export class ProductImagesService {
     if (!safe || safe !== filename || safe.includes('\0')) {
       throw new NotFoundException('imagem não encontrada');
     }
-    const { rows } = await this.pool.query(
-      `SELECT mime, size_bytes FROM product_images WHERE filename = $1`,
-      [safe],
-    );
-    if (rows.length === 0) throw new NotFoundException('imagem não encontrada');
+    const row = await this.prisma.productsProductImage.findUnique({
+      where: { filename: safe },
+      select: { mime: true, sizeBytes: true },
+    });
+    if (!row) throw new NotFoundException('imagem não encontrada');
     const abs = path.join(this.dir(), safe);
     try {
       await fs.access(abs);
     } catch {
       throw new NotFoundException('imagem não encontrada');
     }
-    return { stream: createReadStream(abs), mime: rows[0].mime, size: rows[0].size_bytes };
+    return { stream: createReadStream(abs), mime: row.mime, size: row.sizeBytes };
   }
 }
