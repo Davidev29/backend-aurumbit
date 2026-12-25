@@ -33,7 +33,7 @@ model Product {
   // nunca renomear sem migration de dado. Array vazio = produto sem
   // plataforma declarada (NÃO significa "todas"). Slug fora do catálogo é
   // rejeitado (fail-closed) no service, nunca persistido em silêncio.
-  platforms  String[] @default([]) @map("platforms")
+  platforms  Json     @default("[]") @map("platforms")
   // Como o produto é entregue ao cliente. OFFLINE = opera só no dispositivo,
   // sem rede (comportamento legado de tudo que já existe). HYBRID = opera
   // offline mas sincroniza estado com o servidor. Default OFFLINE.
