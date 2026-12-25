@@ -8,7 +8,6 @@ import {
 } from '../../common/outbox/outbox-relay';
 import { PrismaService } from '../../common/prisma/prisma.service';
 
-// Relay billing (Fase 4). Drena `BillingOutboxEvent` → fila com
 // `jobId = eventId`; marca `published` após enfileirar. Outros domínios usam o
 // mesmo helper `relayOutboxBatch` com o próprio model (ver OUTBOX_RELAY_MODELS).
 // A fila real é injetada no boot; sem fila disponível o tick é no-op registrado.

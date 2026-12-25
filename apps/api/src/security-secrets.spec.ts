@@ -1,7 +1,6 @@
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-// Fase 6 — varredura de segredos hardcoded (executa no `jest`, sem rede).
 // Padrões de alta precisão (provedores reais). O próprio spec é excluído da
 // varredura pelo nome do arquivo — os literais abaixo existem SÓ aqui.
 // Segredos de ambiente vivem em env/KMS (ver docs/SECURITY.md); `.env.example`

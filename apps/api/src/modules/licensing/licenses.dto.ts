@@ -13,14 +13,11 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-// DTOs do Licensing core — ciclo de vida da licença (Fase 3).
 // Arquivo separado de `./dto` (devices/offline-token, outro workstream)
 // para evitar edição concorrente no mesmo módulo.
 // IDs cross-schema são opacos (customers, products, access) — sem validação
 // de existência aqui (sem FK cross-schema).
 
-// Fase 8: snapshot {code, channel} congelado na emissão (offline-JWT `ch` +
-// entitlements por feature no consumidor access). Omitido = legado (curinga).
 export class LicenseFeatureSnapshot {
   @IsString()
   @MinLength(1)
@@ -68,9 +65,7 @@ export class IssueLicenseDto {
   @MaxLength(120)
   ownerLabel?: string;
 
-  // TODO(Fase 4): starts_at = PaymentConfirmed (hook billing). Por ora o
   // emissor admin/system informa explicitamente; omitido = agora.
-  // (Fase 8: issueFromPayment preenche startsAt = paidAt + features do plano.)
   @IsOptional()
   @IsDateString()
   startsAt?: string;
@@ -241,7 +236,6 @@ export class ListLicensesQueryDto {
   status?: string;
 }
 
-// Fase 8: emissão via PaymentConfirmed (interno worker→API).
 // billingInterval espelha o checkout (MONTH | YEAR | ONE_TIME → kind).
 // amountCents vai na URL do evento, não no DTO (vem do pagamento confirmado).
 export class IssueFromPaymentDto {

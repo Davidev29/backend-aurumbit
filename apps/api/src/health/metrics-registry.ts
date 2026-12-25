@@ -1,4 +1,3 @@
-// Registro Prometheus autocontido da API — Fase 6 (Obs + SLOs).
 // Zero dependências externas (sem prom-client neste pacote): espelha os nomes
 // de `libs/observability` (`metrics.ts` é a fonte dos nomes; este arquivo é o
 // exposition HTTP até a API depender do lib via workspace).

@@ -3,11 +3,9 @@ import { AuditService } from '../audit/audit.service';
 import { DlqAdminGuard } from './dlq-admin.guard';
 import { dlqStore, normalizeDlqQueue } from './dlq-store';
 
-// Superfície admin da DLQ (Fase 6, aditiva — nenhum domínio tocado).
 // - `GET /v1/admin/dlq?queue=&page=&pageSize=` — paginado (máx 100/página).
 // - `POST /v1/admin/dlq/:queue/replay` — `{ jobId? }` (ou `{ eventId? }`);
 //   sem identificador replays o lote pendente da fila (até 100).
-// Ambas exigem admin + MFA stub (`DlqAdminGuard`) e emitem trilha audit
 // (`dlq.list` / `dlq.replay`, sem PII — só fila/jobId/eventId/contadores).
 
 function actorOf(req: unknown): string {
@@ -73,7 +71,6 @@ export class DlqAdminController {
     const results = dlqStore.replay(q, jobId, limit);
     const replayed = results.filter((r) => !r.duplicate).length;
     const duplicates = results.filter((r) => r.duplicate).length;
-    // TODO(Fase 6-hardening): re-enqueue real na fila de origem
     // (`sendJob(origem, data, { jobId })` — dedupe da fila
     // preserva o eventId); hoje o replay é lógico (idempotente) + auditado.
     // `mode: 'logical'` deixa isso explícito na resposta (sem quebrar shape:

@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthHeaders } from "@/lib/api/upstream";
-import { mockProductByCode, mockProductLicenses } from "@/lib/mocks";
 import type { LicenseEffectiveStatus, ProductLicensesPage } from "@/lib/types";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
@@ -35,8 +34,7 @@ const STATUSES: readonly string[] = [
  * Anti-mock (DS §11 / A-MOCK-001):
  * - `API_INTERNAL_URL` presente → proxy, com `upstreamAuthHeaders`;
  * - erro de REDE → **502 `UPSTREAM_UNAVAILABLE`**, nunca stub silencioso;
- * - `API_INTERNAL_URL` AUSENTE → stub marcado com `mode:"stub"` + aviso, para
- *   a UI dizer na tela que os dados são sintéticos.
+ * - `API_INTERNAL_URL` AUSENTE → 502 `UPSTREAM_MISSING` (nunca stub).
  */
 export async function GET(req: NextRequest, { params }: { params: { code: string } }) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -84,14 +82,8 @@ export async function GET(req: NextRequest, { params }: { params: { code: string
     }
   }
 
-  // Stub (sem `API_INTERNAL_URL`): dados SINTÉTICOS, marcados como tal.
-  const product = mockProductByCode(params.code);
-  if (!product) {
-    return NextResponse.json({ code: "NOT_FOUND", message: "Produto não encontrado." }, { status: 404 });
-  }
-  return NextResponse.json({
-    ...mockProductLicenses(params.code, { limit, offset, status }),
-    mode: "stub" as const,
-    notice: "API_INTERNAL_URL ausente — chaves SINTÉTICAS de demonstração, não dados reais.",
-  } satisfies ProductLicensesPage);
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }

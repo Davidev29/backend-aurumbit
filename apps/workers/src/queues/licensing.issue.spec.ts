@@ -1,4 +1,3 @@
-// Consumidor licensing.issue (Fase 8) — node:test, sem jest.
 // Roda via ts-node: `npm run test --workspace=@aurum-bit/workers` (ver package.json).
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';

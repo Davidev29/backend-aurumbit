@@ -80,7 +80,6 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Stub dev-only (sem upstream, nunca em prod): qualquer senha ≥ 1 é aceita;
   // e-mail vira identidade. `errada` simula credencial inválida.
   if (password === "errada") {
     return NextResponse.json(

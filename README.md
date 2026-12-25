@@ -18,7 +18,7 @@
 
 O Aurum Bit é a plataforma que vende, licencia, cobra e sustenta os produtos Aurum (Windows / Mac / Web / App). Este repositório contém **tudo que roda o negócio**: API, workers assíncronos, painel administrativo, portal público com área do cliente, banco SQLite único via Prisma (`prisma/sqlite`, com os 9 domínios lógicos no mesmo schema) e fila durável em `node:sqlite`, com deploy nativo em VPS.
 
-**Estado:** API unit **690/690** (62 suites) e e2e **45/45** verdes; fila SQLite coberta por 10 testes (claim, retry, DLQ, singleton, cron). Banco e fila são o mesmo arquivo SQLite — detalhes em [`prisma/sqlite/README.md`](prisma/sqlite/README.md).
+**Estado:** API unit **697/697** (63 suites) e e2e **45/45** verdes; fila SQLite coberta por 10 testes (claim, retry, DLQ, singleton, cron). Banco e fila são o mesmo arquivo SQLite — detalhes em [`prisma/sqlite/README.md`](prisma/sqlite/README.md).
 
 ```text
 Win / Mac / Web / App ──HTTPS──┐
@@ -404,7 +404,7 @@ pnpm sqlite:migrate                          # em prod: prisma migrate deploy --
 | Gate | Resultado verificado |
 |---|---|
 | Builds `api` + `workers` + `admin` + `portal (tsc)` | PASS |
-| Unit API | **690/690** (62 suites) |
+| Unit API | **697/697** (63 suites) |
 | Fila SQLite | **10/10** (claim, retry, DLQ, singleton, cron) |
 | Worker | **5/5** (node:test `licensing.issue`: issue → duplicate, DLQ, retry) |
 | E2E API | **45/45** (licensing, offline, billing, finance flows, append-only) |

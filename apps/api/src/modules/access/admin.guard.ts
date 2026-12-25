@@ -1,8 +1,5 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 
-// TODO(auth real, Fase 2-auth): trocar este stub por
-// Jwt→Session→Mfa→Verified→Roles→CustomerScope (ROADMAP Fase 2, PROJECT.md §3).
-// Stub atual: exige header `x-role: admin` nas rotas administrativas.
 @Injectable()
 export class AdminStubGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {

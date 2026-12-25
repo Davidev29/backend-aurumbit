@@ -17,7 +17,6 @@ import { FinanceSyncController } from './sync.controller';
 import { FINANCE_SYNC_QUEUE_PORT, createFinanceSyncQueue } from './sync.queue';
 import { FinanceSyncService } from './sync.service';
 
-// Fase 5 — módulo finance mesclado (dois workstreams aditivos + stub Fase 1):
 // - Núcleo finance org-scoped (PG): FinanceController + FinanceService +
 //   FinanceReadGuard (PROJECT.md §3 — finance.read explícito).
 // - Fluxo in-memory/hermético (e2e): FinanceFlowController +
@@ -28,7 +27,6 @@ import { FinanceSyncService } from './sync.service';
 //   receivables, POST receivables/:id/mark-received, POST payables,
 //   POST payables/:id/mark-paid, GET transactions. Vivas só no flow:
 //   ingest/payment-confirmed, balance, projections(+compute), grants,
-//   audit, metrics. TODO(orquestrador): unificar a
 //   superfície /v1/finance (núcleo PG canônico; flow como adaptador).
 // - Projeções: ProjectionsModule (compute/store/queue próprios).
 // - Sync billing→finance (PG, sem org — espelho por provider+externalId):

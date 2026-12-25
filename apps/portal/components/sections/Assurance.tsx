@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { Reveal } from "@/components/motion";
 import { GoldIcon, SectionHeading } from "@/components/ui";
+import { LeadForm } from "@/components/leads/LeadForm";
 import {
   LifeBuoy,
   Wrench,
@@ -88,20 +89,15 @@ export function AssuranceSection() {
         </div>
 
         <Reveal variant="slide-up" delay={0.2}>
-          <div className="mx-auto mt-10 max-w-4xl text-center">
-            <p className="mb-6 text-body text-text2">
-              Conte o que está acontecendo na sua operação — respondemos em
-              português e buscamos o melhor caminho com você.
-            </p>
-            <div className="flex flex-col items-center justify-center gap-3 sm:flex-row">
-              <a
-                href="mailto:contato@aurumbit.com?subject=Preciso%20de%20ajuda%20com%20minha%20opera%C3%A7%C3%A3o"
-                className="btn-primary inline-flex min-h-[52px] items-center justify-center gap-2 rounded-base px-6 py-3 text-headline font-bold shadow-glow-sm transition-[box-shadow,transform] duration-150 ease-out hover:shadow-glow focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-accent/30 active:scale-[0.98]"
-              >
-                Falar com atendimento
-                <ArrowRight className="h-5 w-5" aria-hidden="true" />
-              </a>
-            </div>
+          <div className="mx-auto mt-10 max-w-3xl">
+            <LeadForm
+              title="Falar com atendimento"
+              subtitle="Conte o que está acontecendo na sua operação — respondemos em português."
+              defaultMessage="Preciso de ajuda com minha operação."
+              triageTopic="suporte"
+              triageLabel="Suporte / atendimento"
+              submitLabel="Falar com atendimento"
+            />
           </div>
         </Reveal>
       </div>

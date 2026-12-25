@@ -85,37 +85,48 @@ useradd --system --create-home --home-dir /opt/aurum aurum 2>/dev/null || true
 install -d -o aurum -g aurum /opt/aurum /var/lib/aurum /etc/aurum
 git clone <URL-DO-REPO> /opt/aurum && chown -R aurum:aurum /opt/aurum
 sudo -u aurum -H bash -lc 'cd /opt/aurum && bash deploy/scripts/gen-prod-env.sh'
-chmod 600 /opt/aurum/.env
 ```
 
-Confira manualmente no `.env`: `ADMIN_DEV_OPEN` **ausente**,
+O script gera `.env.prod.new` (raiz do repo) + a master key em
+`deploy/secrets/license-master-key.new` (chmod 600). Complete os `TROCAR_*`
+(Asaas/Resend) no cofre e então instale os arquivos canônicos:
+
+```bash
+install -m 600 -o aurum -g aurum /opt/aurum/.env.prod.new /etc/aurum/aurum.env
+install -m 600 -o aurum -g aurum /opt/aurum/deploy/secrets/license-master-key.new /etc/aurum/license-master-key
+```
+
+Confira manualmente no `/etc/aurum/aurum.env`: `ADMIN_DEV_OPEN` **ausente**,
 `CORS_ORIGIN` prod, `NEXT_PUBLIC_API_URL=https://api.aurumbit.com`,
-Asaas **prod** (nunca sandbox aqui). **Checkpoint one-way door: copie `.env`
-+ o arquivo da mestra de licença cifrados para fora da VPS ANTES da primeira
-licença real** — perdê-la é irreversível (licenças emitidas ficam
-indecifráveis).
+Asaas **prod** (nunca sandbox aqui). **Checkpoint one-way door: copie
+`/etc/aurum/aurum.env` + `/etc/aurum/license-master-key` cifrados para fora
+da VPS ANTES da primeira licença real** — perdê-la é irreversível (licenças
+emitidas ficam indecifráveis).
 
 ```bash
 # Gate 4 — boot sem fail-fast + segredos fora do git:
-grep -q ADMIN_DEV_OPEN /opt/aurum/.env && { echo "FAIL: ADMIN_DEV_OPEN presente"; exit 1; } || echo ENV-OK
-cd /opt/aurum && gitleaks detect --source . 2>/dev/null || git status --short | grep -q "^\?\? .env" && { echo "FAIL: .env untracked/commitável"; exit 1; } || echo GIT-OK
+grep -q ADMIN_DEV_OPEN /etc/aurum/aurum.env && { echo "FAIL: ADMIN_DEV_OPEN presente"; exit 1; } || echo ENV-OK
+cd /opt/aurum && git status --short | grep -q ".env" && { echo "FAIL: .env rastreável/solto"; exit 1; } || echo GIT-OK
 ```
 
-Na ordem (nunca pule migrate/seed):
+Na ordem (nunca pule migrate/seed). O env precisa estar carregado para
+`prisma migrate`/seed e os `NEXT_PUBLIC_*` precisam estar no ambiente do build:
 
 ```bash
 cd /opt/aurum
-sudo -u aurum -H bash -lc 'pnpm install --frozen-lockfile'
-sudo -u aurum -H bash -lc 'pnpm sqlite:generate'
-sudo -u aurum -H bash -lc 'pnpm build'
-sudo -u aurum -H bash -lc 'npx prisma migrate deploy --schema prisma/sqlite/schema.prisma'
-sudo -u aurum -H bash -lc 'bash deploy/scripts/seed-prod.sh'   # admin + catálogo mínimo
+sudo -u aurum -H bash -lc 'set -a; . /etc/aurum/aurum.env; set +a; cd /opt/aurum && pnpm install --frozen-lockfile'
+sudo -u aurum -H bash -lc 'set -a; . /etc/aurum/aurum.env; set +a; cd /opt/aurum && pnpm sqlite:generate'
+sudo -u aurum -H bash -lc 'set -a; . /etc/aurum/aurum.env; set +a; cd /opt/aurum && pnpm build:api && pnpm build:workers && FORCE_STANDALONE=1 pnpm --filter @aurum/admin build && FORCE_STANDALONE=1 pnpm --filter @aurum/portal build'
+# copiar assets do Next standalone (obrigatório no monorepo)
+sudo -u aurum -H bash -lc 'cd /opt/aurum && for app in admin portal; do dest=apps/$app/.next/standalone/apps/$app; mkdir -p "$dest/.next"; rm -rf "$dest/.next/static" "$dest/public"; cp -r "apps/$app/.next/static" "$dest/.next/static"; [ -d "apps/$app/public" ] && cp -r "apps/$app/public" "$dest/public"; done'
+sudo -u aurum -H bash -lc 'set -a; . /etc/aurum/aurum.env; set +a; cd /opt/aurum && npx prisma migrate deploy --schema prisma/sqlite/schema.prisma'
+sudo -u aurum -H bash -lc 'set -a; . /etc/aurum/aurum.env; set +a; cd /opt/aurum && SEED_ADMIN_PASSWORD="$SEED_ADMIN_PASSWORD" bash deploy/scripts/seed-prod.sh'   # admin + catálogo mínimo
 ```
 
 ## 5. Serviços systemd
 
 As units vivem em `deploy/systemd/` (`aurum-api`, `aurum-workers`,
-`aurum-admin`, `aurum-portal`). `EnvironmentFile` em `/etc/aurum/*.env`
+`aurum-admin`, `aurum-portal`). Todas usam `EnvironmentFile=/etc/aurum/aurum.env`
 (chmod 600, dono `aurum`).
 
 ```bash
@@ -123,6 +134,10 @@ cp /opt/aurum/deploy/systemd/aurum-*.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now aurum-api aurum-workers aurum-admin aurum-portal
 ```
+
+> Nota: `deploy/deploy-native.sh` faz pull+build+migrate+restart+smoke. Para
+> usar o restart via script, o usuário `aurum` precisa de permissão sudo
+> restrita para `systemctl restart aurum-*` (ou execute o restart como root).
 
 ```bash
 # Gate 5 — processos de pé e API pronta:

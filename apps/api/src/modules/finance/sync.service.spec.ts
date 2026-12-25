@@ -5,7 +5,6 @@ import { classifyRefund, normalizeFinanceTopic, shouldApplyFinanceEvent } from '
 
 // Integração real com SQLite/Prisma (sem fake de SQL): o sync roda contra o
 // schema único e as asserções são de estado no banco (recebíveis,
-// lançamentos, snapshots e outbox), preservando as regras da Fase 5:
 // idempotência por eventId, dupla guarda do lançamento, fora de ordem e
 // invalidação de projeção.
 jest.setTimeout(30_000);

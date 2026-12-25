@@ -20,5 +20,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       return NextResponse.json({ code: "UPSTREAM_UNAVAILABLE", message: "Backend indisponível." }, { status: 502 });
     }
   }
-  return NextResponse.json({ ok: true, mock: true });
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }

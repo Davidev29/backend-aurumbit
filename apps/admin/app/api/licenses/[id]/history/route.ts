@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthHeaders } from "@/lib/api/upstream";
 import type { LicenseHistoryEntry } from "@/lib/types";
-import { mockLicenseHistory } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
@@ -192,7 +191,8 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     }
   }
 
-  const stub = mockLicenseHistory(params.id);
-  const sorted = newestFirst(Array.isArray(stub) ? stub : []);
-  return NextResponse.json(limit ? sorted.slice(0, limit) : sorted);
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }

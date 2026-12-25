@@ -56,7 +56,6 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Stub (sem backend): sessão local não expira — nada a rotacionar.
   const session = req.cookies.get(SESSION_COOKIE)?.value;
   if (session) {
     return NextResponse.json({ ok: true, stub: true });

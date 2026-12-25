@@ -1,18 +1,12 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthHeaders } from "@/lib/api/upstream";
-import { mockProductActiveClients, mockProductByCode } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
 /**
  * BFF `GET /api/products/:code/clients` — clientes com licenças ativas/em
  * graça do produto (agregado por `productId`).
- * Stub: `mockProductActiveClients` (licenças `lic-001`/`lic-002` → aurum-pro,
- * `lic-003` → aurum-base). 404 se o produto não existe.
- * TODO(backend pronto): remover stub — agregar no Nest as licenças por
- * `productId` (`GET /v1/licenses?productId=:code`, contando `active` vs
- * `grace`/`degraded` por titular); até lá o proxy abaixo repassa o status real.
  */
 export async function GET(req: NextRequest, { params }: { params: { code: string } }) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -62,9 +56,8 @@ export async function GET(req: NextRequest, { params }: { params: { code: string
     }
   }
 
-  const product = mockProductByCode(params.code);
-  if (!product) {
-    return NextResponse.json({ code: "NOT_FOUND", message: "Produto não encontrado." }, { status: 404 });
-  }
-  return NextResponse.json(mockProductActiveClients(params.code));
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }

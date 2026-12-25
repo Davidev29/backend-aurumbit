@@ -1,10 +1,10 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Film, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { Field, Input, Textarea } from "@/components/ui/Field";
+import { Field, Input, NumberInput, Textarea } from "@/components/ui/Field";
 import { RequirePerm } from "@/lib/auth/permissions";
 import { useToast } from "@/lib/toast";
 import { createProduct, getProduct, uploadProductImage } from "@/lib/products";
@@ -24,7 +24,6 @@ function parseBRLCents(raw: string): { empty: boolean; cents: number | null } {
   const t = raw.trim();
   if (t === "") return { empty: true, cents: null };
   // Formatos aceitos: "149,90" e "1.199,90" (BR) + "99.90" (ponto decimal).
-  // Só-ponto com 1–2 decimais = decimal; senão o ponto é milhar (legado BR).
   const nospace = t.replace(/\s/g, "");
   const norm = nospace.includes(",")
     ? nospace.replace(/\./g, "").replace(",", ".")
@@ -56,6 +55,7 @@ const MAX_DESC = 500;
 
 const MAX_IMAGES = 8;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 
 /** Seleção local com bytes p/ upload real (File) + thumb de sessão (preview). */
 interface PendingImage {
@@ -189,20 +189,21 @@ export function CreateProductDialog({
     if (!files) return;
     const remaining = MAX_IMAGES - gallery.length;
     if (remaining <= 0) {
-      setError(`Limite de ${MAX_IMAGES} imagens por produto.`);
+      setError(`Limite de ${MAX_IMAGES} mídias por produto.`);
       return;
     }
     const picked = Array.from(files)
-      .filter((f) => f.type.startsWith("image/"))
+      .filter((f) => f.type.startsWith("image/") || f.type.startsWith("video/"))
       .slice(0, remaining);
     for (const file of picked) {
-      if (file.size > MAX_IMAGE_BYTES) {
-        setError(`"${file.name}" excede 5 MB e foi ignorada.`);
+      const isVideo = file.type.startsWith("video/");
+      const max = isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+      if (file.size > max) {
+        setError(`"${file.name}" excede ${isVideo ? "50 MB" : "5 MB"} e foi ignorada.`);
         continue;
       }
-      const reader = new FileReader();
-      reader.onload = () => {
-        const previewUrl = typeof reader.result === "string" ? reader.result : "";
+      // Vídeo entra sem thumb (evita carregar 50 MB em data URL); imagem tem preview.
+      const push = (previewUrl: string | null) =>
         setGallery((g) =>
           g.length >= MAX_IMAGES
             ? g
@@ -213,6 +214,7 @@ export function CreateProductDialog({
                     id: `sess-${Date.now()}-${g.length}`,
                     name: file.name,
                     size: file.size,
+                    mime: file.type,
                     previewUrl,
                     sessao: true,
                   },
@@ -220,6 +222,13 @@ export function CreateProductDialog({
                 },
               ],
         );
+      if (isVideo) {
+        push(null);
+        continue;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        push(typeof reader.result === "string" ? reader.result : null);
       };
       reader.readAsDataURL(file);
     }
@@ -244,10 +253,8 @@ export function CreateProductDialog({
         deliveryMode,
         monthlyPriceCents: monthly.cents ?? undefined,
         annualPriceCents: annual.cents ?? undefined,
-        // Metadados seguem p/ compat com o stub; bytes sobem em seguida.
         gallery: gallery.map((g) => ({ name: g.entry.name, size: g.entry.size })),
       });
-      // Upload real dos bytes (modo backend; em stub as rotas respondem 501 e
       // os arquivos seguem só em sessão). Falha parcial é explícita, nunca muda.
       const failures: string[] = [];
       for (const g of gallery) {
@@ -394,14 +401,12 @@ export function CreateProductDialog({
                   htmlFor="prod-machines"
                   hint="Limite por chave emitida (1 a 100). É este número que a licença vale — não por usuário nem por pedido."
                 >
-                  <Input
+                  <NumberInput
                     id="prod-machines"
                     mono
-                    type="number"
                     min={1}
                     max={100}
                     step={1}
-                    inputMode="numeric"
                     value={machinesRaw}
                     onChange={(e) => setMachinesRaw(e.target.value)}
                     disabled={pending}
@@ -461,7 +466,7 @@ export function CreateProductDialog({
                 <label htmlFor="prod-gallery" className="text-callout font-semibold text-text1">
                   Galeria ({gallery.length}/{MAX_IMAGES})
                 </label>
-                <span className="text-callout text-text2">até 5 MB cada · sobe na criação</span>
+                <span className="text-callout text-text2">até 5 MB imagem · 50 MB vídeo · sobe na criação</span>
                 <label
                   htmlFor="prod-gallery"
                   className="ml-auto inline-flex min-h-[36px] cursor-pointer items-center rounded-base border border-line2 bg-bg2 px-3 text-callout font-semibold text-text1 hover:border-line3 focus-ring"
@@ -472,7 +477,7 @@ export function CreateProductDialog({
                   ref={fileRef}
                   id="prod-gallery"
                   type="file"
-                  accept="image/*"
+                  accept="image/*,video/*"
                   multiple
                   onChange={(e) => handleFiles(e.target.files)}
                   disabled={pending || gallery.length >= MAX_IMAGES}
@@ -490,6 +495,11 @@ export function CreateProductDialog({
                       {g.entry.previewUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={g.entry.previewUrl} alt={g.entry.name} className="h-14 w-full object-cover" />
+                      ) : g.entry.mime?.startsWith("video/") ? (
+                        <span className="flex h-14 flex-col items-center justify-center gap-0.5 px-1 text-center text-[11px] text-text2">
+                          <Film size={16} strokeWidth={1.75} aria-hidden="true" />
+                          Vídeo
+                        </span>
                       ) : (
                         <span className="flex h-14 items-center justify-center px-1 text-center text-callout text-text2">{g.entry.name}</span>
                       )}
@@ -499,8 +509,8 @@ export function CreateProductDialog({
                         size="sm"
                         onClick={() => setGallery((list) => list.filter((x) => x.entry.id !== g.entry.id))}
                         disabled={pending}
-                        title={pending ? "Aguarde…" : `Remover imagem ${g.entry.name}`}
-                        aria-label={`Remover imagem ${g.entry.name}`}
+                        title={pending ? "Aguarde…" : `Remover mídia ${g.entry.name}`}
+                        aria-label={`Remover mídia ${g.entry.name}`}
                         className="absolute right-1 top-1 !min-h-[28px] !w-7 !h-7"
                       >
                         <X size={14} strokeWidth={1.75} aria-hidden="true" />

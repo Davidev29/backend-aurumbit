@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { MOCK_ME_ADMIN } from "@/lib/mocks";
+import { isStaffEmail, staffMe } from "@/lib/auth/staff";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 const SESSION_COOKIE = "aurum_session";
@@ -45,9 +45,28 @@ export async function POST(req: NextRequest) {
     if (!upstream.ok) {
       return NextResponse.json(data, { status: upstream.status });
     }
-    // Sucesso = LoginResult: materializa a sessão (TODO A4: identidade real).
+    // Sucesso = LoginResult: materializa a sessão com a identidade REAL.
     if (typeof data.accessToken === "string" && data.accessToken) {
-      const me = { ...MOCK_ME_ADMIN, mfaRequired: false };
+      const meUpstream = await fetch(`${API_INTERNAL_URL}/v1/auth/me`, {
+        headers: { Authorization: `Bearer ${data.accessToken}` },
+      });
+      const who = (await meUpstream.json().catch(() => ({}))) as {
+        identityId?: string;
+        email?: string;
+        mfaEnabled?: boolean;
+      };
+      const email = typeof who.email === "string" ? who.email : "";
+      if (!isStaffEmail(email)) {
+        return NextResponse.json(
+          { code: "STAFF_REQUIRED", message: "Esta conta não tem acesso ao terminal administrativo." },
+          { status: 403 },
+        );
+      }
+      const me = staffMe({
+        id: typeof who.identityId === "string" ? who.identityId : "",
+        email,
+        mfaEnabled: who.mfaEnabled === true,
+      });
       const res = NextResponse.json({ ok: true, mfaRequired: false, me });
       res.cookies.set(SESSION_COOKIE, data.accessToken, cookieOpts(15 * 60));
       if (typeof data.refreshToken === "string" && data.refreshToken) {
@@ -59,20 +78,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(data, { status: upstream.status });
   }
 
-  // Fail-closed em produção: sem upstream nunca cai em mock silencioso
-  // (mesma regra T0 do portal `lib/upstream.ts`; mock só em dev — A-MOCK-001).
-  if (process.env.NODE_ENV === "production") {
-    return NextResponse.json(
-      { code: "UPSTREAM_MISSING", message: "Backend indisponível. Tente novamente." },
-      { status: 502 },
-    );
-  }
-
-  if (!session) {
-    return NextResponse.json({ code: "UNAUTHORIZED", message: "Não autenticado." }, { status: 401 });
-  }
-  if (!body.code || String(body.code).trim().length < 6) {
-    return NextResponse.json({ code: "MFA_INVALID_CODE", message: "Informe o código de 6 dígitos." }, { status: 401 });
-  }
-  return NextResponse.json({ ok: true, mock: true });
+  // Sem upstream não há verificação real de MFA: nunca aceitar código no escuro.
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }

@@ -108,7 +108,6 @@ export interface LicenseProductRow extends LicenseView {
 }
 
 // Entrada do history (`GET /v1/licenses/:id/history`, espelha o BFF
-// `LicenseHistoryEntry`). Audit é in-memory até o adaptador PG (Fase 4):
 // reiniciar o processo zera a trilha.
 export interface LicenseHistoryEntry {
   licenseId: string;
@@ -119,9 +118,7 @@ export interface LicenseHistoryEntry {
   replacedBy: string | null;
 }
 
-// Serviço de fluxo de licenças (Fase 3). Emite AuditEvent explícito com
 // SÓ keyMasked/device_hash (LGPD.md). Persistência via LICENSE_STORE
-// (memória na Fase 3; PG + FOR UPDATE na Fase 4).
 @Injectable()
 export class LicensingFlowService {
   // Token-bucket de revelação 10/h por ator (espelha
@@ -349,7 +346,6 @@ export class LicensingFlowService {
       entityId: rec.id,
       metadata: { keyMasked: maskKey(key), reason: dto.reason },
     });
-    // E7 (Fase 9): revelação — trilha best-effort com SÓ keyMasked (sem motivo/chave).
     void emitSecurityEvent(getSecurityEventSink(), {
       type: 'KEY_REVEALED',
       actorId: dto.actor,

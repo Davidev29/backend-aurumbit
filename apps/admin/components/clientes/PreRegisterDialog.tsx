@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Field, Input, Select, Textarea } from "@/components/ui/Field";
 import { RequirePerm } from "@/lib/auth/permissions";
-import { mockFinanceFacets } from "@/lib/mocks";
 import type { CustomerDetail } from "@/lib/types";
 import { maskDoc, registerCustomer } from "./customer-data";
 
@@ -40,7 +39,8 @@ export function PreRegisterDialog({
   onClose: () => void;
   onDone: (entry: PreRegistered) => void;
 }) {
-  const products = mockFinanceFacets().products;
+  // nunca oferecer produto fictício.
+  const products: string[] = [];
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [doc, setDoc] = useState("");

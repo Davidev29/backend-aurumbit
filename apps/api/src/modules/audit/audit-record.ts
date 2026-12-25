@@ -1,8 +1,6 @@
-// Vocabulário de auditoria Fase 3 (PROJECT §§2/4, LGPD.md).
 // Sem PII: metadata carrega SÓ `keyMasked` e/ou `device_hash` (+ campos
 // operacionais como reason/tokenVersion/months). Sem chave plaintext,
 // sem key_hash/key_enc, sem appInstanceId, sem IP.
-// Fase 5 (aditivo): `finance.transaction.posted` + `finance.read.grant`
 // (ator/org/motivo/valores operacionais — sem nome, e-mail ou documento).
 export type AuditAction =
   | 'license.issue'
@@ -38,7 +36,6 @@ export interface StoredAuditEvent {
 }
 
 // Allowlist estrita: tudo fora daqui é descartado antes de persistir.
-// (Fase 5: + ator/org/valores operacionais do financeiro — sem PII.)
 const SAFE_METADATA_KEYS = new Set([
   'keyMasked',
   'device_hash',
@@ -62,7 +59,6 @@ const SAFE_METADATA_KEYS = new Set([
   'duplicate',
   'dryRun',
   'policy',
-  // Fase 6: correlação ponta-a-ponta (Outbox→fila→Resend→Audit).
   // `correlationId` nunca é PII nem segredo — só correlação (REQUIREMENTS §4).
   'correlationId',
 ]);

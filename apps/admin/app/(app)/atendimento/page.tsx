@@ -29,6 +29,7 @@ import { useAdminSupport } from "@/lib/support-client";
 import { useCan, useMe } from "@/lib/auth/permissions";
 import { Dialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
+import { Select } from "@/components/ui/Field";
 import { cn } from "@/lib/cn";
 import type { ChatConversation, ChatMessage } from "@/lib/support-types";
 
@@ -871,20 +872,19 @@ export default function AtendimentoAdminPage() {
                     <Trash2 size={17} strokeWidth={1.75} aria-hidden="true" />
                   </button>
                 )}
-                <select
+                <Select
                   id="conversa-status"
                   value={shown.status}
                   onChange={(e) => void chat.setStatus(e.target.value as typeof shown.status)}
                   aria-label="Estado da conversa"
-                  title="Estado da conversa"
-                  className="h-9 shrink-0 cursor-pointer rounded-full border border-line2 bg-bg0 px-2.5 text-callout capitalize text-text1 focus:border-accent focus:outline-none"
+                  className="h-9 min-h-[36px] w-auto shrink-0 rounded-full px-2.5 text-callout capitalize"
                 >
                   {Object.entries(STATUS_LABEL).map(([v, l]) => (
                     <option key={v} value={v}>
                       {l}
                     </option>
                   ))}
-                </select>
+                </Select>
               </header>
 
               {/* Mensagens */}

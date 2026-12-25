@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthHeaders } from "@/lib/api/upstream";
-import { mockDlqOverview } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
@@ -17,7 +16,7 @@ interface NestDlqEntry {
 /**
  * BFF `GET /api/queues/dlq` → Nest `GET /v1/admin/dlq` (Fase 6, real).
  * Agrega itens em profundidade por fila (pendentes = `replayedAt == null`).
- * Stub auditado (`lib/mocks.ts`) sem `API_INTERNAL_URL`.
+ * Sem `API_INTERNAL_URL`: 502 `UPSTREAM_MISSING` (nunca stub).
  * Headers: Bearer (cadeia global) + x-role admin + x-mfa verified (ponte
  * stub até o step-up MFA real — TODO auth real).
  */
@@ -63,7 +62,6 @@ export async function GET(req: NextRequest) {
         asOf: new Date().toISOString(),
       });
     } catch {
-      // DS §11 (anti-mock): falha real NUNCA cai em stub silencioso.
       return NextResponse.json(
         { code: "UPSTREAM_UNAVAILABLE", message: "Backend indisponível. Tente novamente." },
         { status: 502 },
@@ -71,5 +69,8 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return NextResponse.json(mockDlqOverview());
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }

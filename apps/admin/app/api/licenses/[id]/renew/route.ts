@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthJsonHeaders } from "@/lib/api/upstream";
-import { mockLicenseById } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
@@ -9,7 +8,6 @@ const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
  * BFF `POST /api/licenses/:id/renew` → Nest `POST /v1/licenses/:id/renew`.
  * Renovação em graça mantém continuidade (`starts_at = max(now, expires_at)` —
  * PROJECT §1). Exige `license.adjust`. Sem financeiro real.
- * TODO(backend pronto): remover stub — proxy integral abaixo assume.
  */
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -31,22 +29,10 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     return NextResponse.json(data, { status: upstream.status });
   }
 
-  const license = mockLicenseById(params.id);
-  if (!license) {
-    return NextResponse.json({ code: "NOT_FOUND", message: "Licença não encontrada." }, { status: 404 });
-  }
-  const body = (await req.json().catch(() => ({}))) as { months?: unknown };
-  if (body.months !== 1 && body.months !== 12) {
-    return NextResponse.json(
-      { code: "UNPROCESSABLE", message: "Período inválido (1 ou 12 meses)." },
-      { status: 422 },
-    );
-  }
-  // Stub: `starts_at = max(now, expires_at)` + meses calendário UTC.
-  const base = Math.max(Date.now(), new Date(license.expiresAt).getTime());
-  const d = new Date(base);
-  d.setUTCMonth(d.getUTCMonth() + (body.months as number));
-  return NextResponse.json({ expiresAt: d.toISOString() });
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }
 
 function forwardIdempotency(req: NextRequest): Record<string, string> {

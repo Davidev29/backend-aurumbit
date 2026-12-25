@@ -1,4 +1,3 @@
-// Mapeamento puro Licensing → Access (Fase 3).
 // Sem I/O: transforma envelopes `licensing.*.v1` em upserts de Entitlement
 // (origin=LICENSE, priority 30) + plano de cascata de revogação + outbox.
 // Regras honradas:

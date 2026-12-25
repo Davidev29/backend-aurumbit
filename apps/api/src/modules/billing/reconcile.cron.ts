@@ -1,10 +1,8 @@
-// Agendamento da reconciliação (Fase 4, PROJECT.md §5).
 // - hourly: pendentes <7d (`RECONCILE_SCHEDULE.hourly`).
 // - daily: 03:00 America/Sao_Paulo, janela 30d (`RECONCILE_SCHEDULE.daily`).
 // Sem nova dependência (`@nestjs/schedule` não instalado): timers nativos
 // com `unref()`; `onModuleInit` só agenda com `RECONCILE_CRON_ENABLED=1`
 // (testes/e2e chamam `runHourly`/`runDaily` direto — determinístico).
-// TODO(orquestrador): setar `RECONCILE_CRON_ENABLED=1` no deploy da API
 // (uma réplica) ou mover p/ ticker dos workers (cron da fila).
 
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';

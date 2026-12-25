@@ -33,6 +33,7 @@ export {
 } from "./AurumCssLogo";
 export { SectionHeading, type SectionHeadingProps } from "./SectionHeading";
 export { Logo, type LogoProps, type LogoSize, type LogoVariant } from "./Logo";
+export { DowntimeCalculator } from "./DowntimeCalculator";
 export {
   default as AuroraWaves,
   type AuroraWavesProps,

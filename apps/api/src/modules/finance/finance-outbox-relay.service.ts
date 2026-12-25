@@ -8,7 +8,6 @@ import {
 } from '../../common/outbox/outbox-relay';
 import { PrismaService } from '../../common/prisma/prisma.service';
 
-// Relay finance (Fase 5). Drena para a fila com `jobId = eventId`; marca
 // `published` após enfileirar. Duas outboxes no domínio finance:
 // - `FinanceFinanceOutboxEvent` (sync billing→finance): FinanceTransactionPosted,
 //   ReceivableOverdue, ProjectionRecomputed → audit/reporting/notifications.

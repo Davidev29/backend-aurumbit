@@ -1,4 +1,3 @@
-// Relay Outbox → fila durável por domínio, lado workers (Fase 4, PROJECT.md §5).
 // A lógica canônica vive na API (`apps/api/src/common/outbox/outbox-relay.ts`);
 // este módulo duplica SÓ o mínimo para o ticker não importar código da API
 // (pacotes separados). Manter os dois em sincronia:

@@ -1,4 +1,3 @@
-// Filas do domínio billing (Fase 4). Convenções PROJECT.md §5:
 // - `jobId = eventId` em toda produção (`wh:asaas:*` p/ webhook,
 //   `recon:<id>:<data>` p/ RECONCILIATION — mesmo pipeline).
 // - Retry exponencial + DLQ `billing.dlq` (replay manual posterior).

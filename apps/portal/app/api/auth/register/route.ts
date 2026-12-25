@@ -85,7 +85,6 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Stub dev-only (sem upstream, nunca em prod): mantém a área do cliente
   // navegável sem backend. Sem upstream não existe verificação de e-mail, então
   // a sessão local é criada na hora — comportamento exclusivo deste modo.
   if (email === "usado@aurum.test") {

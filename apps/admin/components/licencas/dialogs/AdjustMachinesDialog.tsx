@@ -4,7 +4,7 @@ import { useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { Field, Input } from "@/components/ui/Field";
+import { Field, Input, NumberInput } from "@/components/ui/Field";
 import { ApiClientError } from "@/lib/api/client";
 import { RequirePerm } from "@/lib/auth/permissions";
 import { adjustMachines } from "@/lib/licenses";
@@ -65,9 +65,8 @@ export function AdjustMachinesDialog({
         </p>
         <form onSubmit={handleSubmit}>
           <Field label="Delta (ex.: +1, -2)" htmlFor="adjust-delta" hint="Diferente de zero, |delta| ≤ 100.">
-            <Input
+            <NumberInput
               id="adjust-delta"
-              type="number"
               step={1}
               autoFocus
               value={delta}

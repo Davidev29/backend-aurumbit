@@ -16,7 +16,6 @@ export function initTracing(serviceName = process.env.SERVICE_NAME ?? "api"): vo
   const endpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT;
   if (!endpoint && !warnedNoop) {
     warnedNoop = true;
-    // Fase 6: warn (antes info) — runbook health/SLOs orienta configurar o
     // endpoint em prod; sem ele o tracer noop global é usado e nada quebra.
     getLogger().warn(
       { serviceName },
@@ -32,7 +31,6 @@ export function initTracing(serviceName = process.env.SERVICE_NAME ?? "api"): vo
     // com o tracer global (contrato estável p/ chamadores de `withSpan`).
     getLogger().info({ serviceName, endpoint }, "tracing OTel: endpoint configurado (exporter pluga na Fase 6+)");
   }
-  // Fase 6 pluga NodeSDK + OTLP exporter aqui sem mudar chamadores.
 }
 
 export function getTracer(name = "aurum-bit"): Tracer {

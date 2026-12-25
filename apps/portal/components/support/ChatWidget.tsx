@@ -18,6 +18,18 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/useAuth";
 import { loadName } from "@/lib/support-client";
 import { useSupportChat } from "@/lib/support-client";
+
+const INTENTIONS = [
+  { id: "plano", label: "Quero um plano" },
+  { id: "projeto", label: "Projeto sob medida" },
+  { id: "duvida", label: "Dúvida técnica" },
+] as const;
+
+const INTENTION_LABELS: Record<string, string> = {
+  plano: "Quero um plano",
+  projeto: "Projeto sob medida",
+  duvida: "Dúvida técnica",
+};
 import {
   ChatInput,
   ChatScrollAnchor,
@@ -31,6 +43,8 @@ import {
 export function ChatWidget({ origin = "landpage" as const }: { origin?: "landpage" | "portal" }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [intention, setIntention] = useState<string | null>(null);
   const [started, setStarted] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const reduce = useReducedMotion();
@@ -82,9 +96,11 @@ export function ChatWidget({ origin = "landpage" as const }: { origin?: "landpag
   const begin = async () => {
     const finalName = (name || prefillName || "Visitante").trim() || "Visitante";
     setBootError(null);
+    const triage = intention
+      ? { topic: intention, label: INTENTION_LABELS[intention] }
+      : null;
     try {
-      // Vitrine: abre direto, sem triagem — só as boas-vindas do servidor.
-      await chat.start(finalName, null, undefined, prefillEmail || undefined);
+      await chat.start(finalName, triage, undefined, (email || prefillEmail || "").trim() || undefined);
       setStarted(true);
     } catch {
       setBootError("Não consegui abrir o atendimento. Tente de novo em instantes.");
@@ -170,6 +186,22 @@ export function ChatWidget({ origin = "landpage" as const }: { origin?: "landpag
                     }}
                   >
                     <div className="text-left">
+                      <p className="label mb-1.5">Como posso ajudar?</p>
+                      <div className="flex flex-wrap gap-2">
+                        {INTENTIONS.map((it) => (
+                          <button
+                            key={it.id}
+                            type="button"
+                            onClick={() => setIntention(it.id)}
+                            aria-pressed={intention === it.id}
+                            className={`rounded-full border px-3 py-1.5 text-caption font-medium transition-colors ${intention === it.id ? 'border-accent bg-accent-soft text-accent' : 'border-line2 bg-bg2 text-text2 hover:border-accent/50 hover:text-accent'}`}
+                          >
+                            {it.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="text-left">
                       <label htmlFor="chat-name" className="label">
                         Seu nome
                       </label>
@@ -185,6 +217,20 @@ export function ChatWidget({ origin = "landpage" as const }: { origin?: "landpag
                           className="input pl-10"
                         />
                       </div>
+                    </div>
+                    <div className="text-left">
+                      <label htmlFor="chat-email" className="label">
+                        E-mail ou WhatsApp (opcional)
+                      </label>
+                      <input
+                        id="chat-email"
+                        type="text"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="voce@empresa.com"
+                        autoComplete="email"
+                        className="input"
+                      />
                     </div>
                     <button type="submit" className="btn-primary inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-base px-4 text-body font-bold focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-accent/30 active:scale-[0.98]">
                       Começar conversa

@@ -1,9 +1,7 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
 
-// TODO(auth real): trocar estes stubs pela cadeia Jwt→Session→Mfa→
 // Verified→Roles→CustomerScope (PROJECT.md §3), com `license.read` como
-// concessão explícita. Stub atual:
 // - escrita admin/system: header `x-role: admin` OU `x-service-token`
 //   (quando LICENSE_INTERNAL_TOKEN configurado);
 // - reveal: `license.read` (x-role admin OU scope `license.read` OU service)

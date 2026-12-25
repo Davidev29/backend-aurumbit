@@ -126,7 +126,6 @@ export async function verifyPassword(stored: string, plain: string): Promise<boo
     }
   }
   if (stored.startsWith('$scrypt$')) return scryptVerify(stored, plain);
-  // Formato desconhecido/legado rápido: nunca aceitar silenciosamente.
   throw new Error('Formato de password_hash desconhecido — recuse e force reset.');
 }
 
@@ -218,7 +217,6 @@ export function mfaOtpauthUrl(secretB32: string, account: string, issuer = 'Auru
 
 // ---------------------------------------------------------------------------
 // JWT HS256 manual (access 15min + ticket MFA 5min).
-// TODO(KMS): RS256 com chaves em KMS/HSM; HS256 local aceito só como stub.
 // Segredo via env JWT_SECRET (ou AUTH_JWT_SECRET); sem fallback silencioso em prod.
 // ---------------------------------------------------------------------------
 
@@ -278,7 +276,15 @@ function verifyJwt<T>(token: string, secret: string): T {
 }
 
 export function signAccessToken(
-  c: { sub: string; sid: string; fid: string; mfa: boolean; email_verified?: boolean },
+  c: {
+    sub: string;
+    sid: string;
+    fid: string;
+    mfa: boolean;
+    email_verified?: boolean;
+    /** Papéis/permissões (convenção staff `STAFF_*` e `<domínio>.<ação>`). */
+    roles?: string[];
+  },
   secret: string,
   opts: { issuer: string; audience: string; ttlSec?: number; nowMs?: number },
 ): string {
@@ -287,6 +293,7 @@ export function signAccessToken(
   return signJwt(
     {
       ...c,
+      roles: c.roles ?? [],
       email_verified: c.email_verified ?? false,
       jti: randomUUID(),
       iss: opts.issuer,
@@ -330,7 +337,6 @@ export function verifyMfaTicket(
 }
 
 // ---------------------------------------------------------------------------
-// AES-256-GCM p/ segredo MFA em repouso (TODO KMS: envelope encryption).
 // ---------------------------------------------------------------------------
 
 export function deriveEncKey(...parts: string[]): Buffer {
@@ -376,7 +382,6 @@ function aesGcmOpen(ivB64: string, ctB64: string, tagB64: string, key: Buffer): 
 export function decryptSecret(enc: string, key: Buffer, opts?: { keyring?: ReadonlyMap<string, Buffer> }): string {
   const parts = enc.split('.');
   if (parts[0] !== 'v1') throw new Error('MFA_SECRET_VERSION');
-  // Legado (pré-kid): v1.<iv>.<ct>.<tag> — só a chave fornecida serve.
   if (parts.length === 4) return aesGcmOpen(parts[1], parts[2], parts[3], key);
   // Com key-id: v1.<kid>.<iv>.<ct>.<tag>.
   if (parts.length === 5) return aesGcmOpen(parts[2], parts[3], parts[4], opts?.keyring?.get(parts[1]) ?? key);

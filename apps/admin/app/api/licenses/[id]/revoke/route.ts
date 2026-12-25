@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthJsonHeaders } from "@/lib/api/upstream";
-import { mockLicenseById } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
@@ -9,7 +8,6 @@ const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
  * BFF `POST /api/licenses/:id/revoke` → Nest `POST /v1/licenses/:id/revoke`.
  * Revogação: bump `token_version`, invalida JWTs/offline-tokens no próximo
  * online (PROJECT §2). Exige `license.adjust` + confirmação explícita.
- * TODO(backend pronto): remover stub — proxy integral abaixo assume.
  */
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -32,24 +30,10 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     return NextResponse.json(data, { status: upstream.status });
   }
 
-  const license = mockLicenseById(params.id);
-  if (!license) {
-    return NextResponse.json({ code: "NOT_FOUND", message: "Licença não encontrada." }, { status: 404 });
-  }
-  const body = (await req.json().catch(() => ({}))) as { motivo?: unknown; confirmacao?: unknown };
-  if (typeof body.motivo !== "string" || body.motivo.trim().length < 10) {
-    return NextResponse.json(
-      { code: "UNPROCESSABLE", message: "Motivo deve ter ao menos 10 caracteres." },
-      { status: 422 },
-    );
-  }
-  if (body.confirmacao !== true) {
-    return NextResponse.json(
-      { code: "UNPROCESSABLE", message: "Revogação exige confirmação explícita." },
-      { status: 422 },
-    );
-  }
-  return NextResponse.json({ revoked: true });
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }
 
 function forwardIdempotency(req: NextRequest): Record<string, string> {

@@ -11,8 +11,6 @@ import {
   MinLength,
 } from 'class-validator';
 
-// DTOs Billing core (Fase 4, outro workstream — NÃO reescrever: este arquivo é
-// compartilhado). TS camelCase, fio snake_case via @Expose (padrão Fase 3).
 
 export class SyncCustomerDto {
   @IsString()
@@ -97,14 +95,12 @@ export class CreateInvoiceDto {
   @Expose({ name: 'due_date' })
   dueDate?: string;
 
-  // Fase 8: intervalo comercial (MONTH | YEAR | ONE_TIME). Omitido = legado
   // (sem validação comercial; checkout sempre informa).
   @IsOptional()
   @IsString()
   @Expose({ name: 'billing_interval' })
   billingInterval?: string;
 
-  // Fase 8: refs opacas do pedido (origem: products). Permitem ao worker
   // montar issue-from-payment sem leitura cross-schema.
   @IsOptional()
   @IsString()
@@ -151,7 +147,6 @@ export class CreateSubscriptionDto {
   @Expose({ name: 'plan_ref' })
   planRef?: string;
 
-  // Fase 8: intervalo comercial (validado no service: MONTH | YEAR | ONE_TIME).
   @IsOptional()
   @IsString()
   @Expose({ name: 'billing_interval' })
@@ -243,7 +238,6 @@ export class CreateRefundDto {
   reason?: string;
 }
 
-// Fase 8: pedido de checkout pós-pagamento real. O cliente gera `orderId`
 // (Idempotency-Key natural): replay do mesmo pedido retorna a mesma sessão,
 // nunca duplica fatura/cobrança. Sessão nasce PENDING — `done` só com licença.
 export class CheckoutOrderDto {

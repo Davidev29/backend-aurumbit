@@ -1,18 +1,10 @@
 "use client";
 
 import {
-  AppWindow,
-  PlugZap,
-  LayoutDashboard,
-  Bot,
   BadgeCheck,
   WifiOff,
   LifeBuoy,
-  Database,
-  BarChart3,
-  Workflow,
   ShieldCheck,
-  Sparkles,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -27,18 +19,14 @@ interface TrustBarProps {
 
 /** Faixa de confiança: o que realmente entregamos, em texto direto. */
 const DEFAULT_ITEMS: TrustBarItem[] = [
-  { icon: AppWindow, label: "Sistemas sob medida" },
-  { icon: PlugZap, label: "Integrações e automações" },
-  { icon: LayoutDashboard, label: "Painéis e relatórios" },
-  { icon: Bot, label: "Agentes IA na sua base" },
-  { icon: BadgeCheck, label: "Preço fechado antes de começar" },
-  { icon: WifiOff, label: "Funciona sem internet" },
-  { icon: BarChart3, label: "Relatórios em tempo real" },
-  { icon: Workflow, label: "Fluxos automáticos" },
-  { icon: Database, label: "Dados da sua operação" },
-  { icon: ShieldCheck, label: "Controle de acesso" },
-  { icon: Sparkles, label: "IA no seu vocabulário" },
-  { icon: LifeBuoy, label: "Suporte prioritário" },
+  { icon: WifiOff, label: "Funciona até 7 dias sem internet (Base/Pro)" },
+  { icon: WifiOff, label: "Funciona até 30 dias sem internet (Enterprise)" },
+  { icon: BadgeCheck, label: "1, 3 ou 50+ computadores por chave" },
+  { icon: BadgeCheck, label: "Pagamento: Pix, boleto ou cartão" },
+  { icon: BadgeCheck, label: "Chave liberada após a confirmação do pagamento" },
+  { icon: ShieldCheck, label: "Dados tratados com cuidado (LGPD)" },
+  { icon: LifeBuoy, label: "Atendimento em português" },
+  { icon: BadgeCheck, label: "Preço claro, sem taxa escondida" },
 ];
 
 /** Quantas vezes cada metade repete a lista — garante largura > 200% do viewport. */
@@ -72,7 +60,7 @@ function MarqueeHalf({ items, hidden }: { items: TrustBarItem[]; hidden?: boolea
  */
 export function TrustBar({ items = DEFAULT_ITEMS }: TrustBarProps) {
   return (
-    <div className="relative border-t border-line2 bg-bg1/60 backdrop-blur-md">
+    <div className="relative border-t border-line2 backdrop-blur-md" style={{ background: "color-mix(in srgb, var(--bg-1) 85%, transparent)" }}>
       <style>{`
         @keyframes hero-marquee {
           from { transform: translate3d(0, 0, 0); }

@@ -167,10 +167,8 @@ async function main(): Promise<void> {
         {
           maxAttempts: SYNC_MAX_ATTEMPTS,
           // Efeito real (upsert entitlement + outbox + cache) vive na API
-          // (LicensingSyncService.handleEnvelope, AccessModule — Fase 4 pluga
           // via HTTP interno). O worker nunca escreve PG direto aqui; registra
           // e confirma para manter o pipeline drenando sem fantasma.
-          // TODO(Fase 4): POST interno p/ API com idempotency eventId.
           applyEnvelope: async (syncEnvelope) => {
             logger.info(
               { eventId: syncEnvelope.eventId, topic: syncEnvelope.topic },
@@ -195,7 +193,6 @@ async function main(): Promise<void> {
     return { stub: true };
   });
 
-  // --- Billing (Fase 4) ----------------------------------------------------
   const billingInternalKey = process.env.INTERNAL_WEBHOOK_KEY ?? '';
   if (!billingInternalKey) {
     logger.warn('billing.webhook.apply sem INTERNAL_WEBHOOK_KEY (applies falharão p/ DLQ)');
@@ -275,7 +272,6 @@ async function main(): Promise<void> {
             { jobId: e.eventId },
           );
         },
-        // Fase 5: finance real — enfileira em `finance.sync` com
         // `jobId = eventId` (o consumidor API é idempotente por eventId).
         toFinance: async (e) => {
           await sendJob(
@@ -303,7 +299,6 @@ async function main(): Promise<void> {
     { localConcurrency: 5 },
   );
 
-  // --- Finance (Fase 5) ----------------------------------------------------
   const financeInternalKey = process.env.INTERNAL_WEBHOOK_KEY ?? '';
   if (!financeInternalKey) {
     logger.warn('finance.sync sem INTERNAL_WEBHOOK_KEY (applies falharão p/ DLQ)');
@@ -361,7 +356,6 @@ async function main(): Promise<void> {
     { localConcurrency: 3 },
   );
 
-  // --- Projeções (Fase 5) --------------------------------------------------
   const financeMetrics = new FinanceWorkerMetrics();
   await workJobs(
     FINANCE_PROJECTION_QUEUE,

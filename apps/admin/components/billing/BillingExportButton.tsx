@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { Checkbox } from "@/components/ui/Choice";
 import { useCan } from "@/lib/auth/permissions";
 import { exportBillingCsv, type BillingExportScope } from "@/lib/billing";
 
@@ -85,19 +86,13 @@ export function BillingExportButton({ scope }: { scope: BillingExportScope }) {
       role="group"
       aria-label={`Confirmar exportação de ${SCOPE_LABEL[scope]}`}
     >
-      <label
-        htmlFor={checkboxId}
-        className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-callout text-text2"
-      >
-        <input
-          id={checkboxId}
-          type="checkbox"
-          className="h-5 w-5 accent-accent"
-          checked={acknowledged}
-          onChange={(e) => setAcknowledged(e.target.checked)}
-        />
-        Confirmo a exportação (auditada como billing.export)
-      </label>
+      <Checkbox
+        id={checkboxId}
+        checked={acknowledged}
+        onChange={setAcknowledged}
+        label="Confirmo a exportação (auditada como billing.export)"
+        className="text-callout text-text2"
+      />
       <Button
         type="button"
         variant="primary"

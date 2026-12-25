@@ -64,7 +64,6 @@ export function middleware(req: NextRequest) {
     }
   }
 
-  // Fase 4: rotas de billing exigem `billing.read` (manager+). Ações
   // cancel/refund exigem ainda `billing.manage` (backend 403 + UI desabilita).
   if (
     pathname.startsWith("/cobrancas") ||
@@ -79,7 +78,6 @@ export function middleware(req: NextRequest) {
     }
   }
 
-  // Fase 6: `/filas` (DLQ replay) é só admin — exige `billing.manage`.
   if (pathname.startsWith("/filas")) {
     const claims = readClaims(req);
     if (!claims.includes("billing.manage")) {

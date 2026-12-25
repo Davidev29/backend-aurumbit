@@ -10,7 +10,6 @@ import { ProductImagesService } from './product-images.service';
 import { ProductsController } from './products.controller';
 import { ProductsService } from './products.service';
 
-// Fase 2 — Products base. Escrita admin via RBAC real (RolesGuard + @Roles('STAFF_ADMIN') + MFA).
 // Persistência: PrismaService/SQLite (schema único); sem pool próprio.
 // Galeria em disco: bytes em PRODUCT_IMAGES_DIR (fora do repo), metadados
 // em `ProductsProductImage`.

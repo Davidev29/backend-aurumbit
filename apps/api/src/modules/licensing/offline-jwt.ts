@@ -1,13 +1,10 @@
 // Offline JWT 7d — cópia app-local da lib canônica `libs/offline-token`
-// (Fase 3, PROJECT.md §1). apps/api NÃO importa libs/* por caminho relativo
 // (rootDir do nest build; mesmo padrão de `license-key.util.ts` e
 // `auth/rate-limit.ts`). Divergência entre este arquivo e a lib = bug:
 // manter sincronizado. Formato: iss/sub/owner/product/feat/dev/
 // lic_exp/grace_until/off_exp/tv/iat(+iati alias)/jti.
 // off_exp = min(iat + 7d, lic_exp + 7d). Vitalícia (lic_exp null) → iat + 7d.
 //
-// Assinatura: stub HS256 local (HMAC-SHA256, segredo via env/KMS).
-// TODO(KMS): migrar para ES256 com chave privada no KMS e `kid` apontando
 // para a versão da chave; verificação passa a usar JWKS. O header já carrega
 // `kid` para a transição ser backward-compatible.
 
@@ -211,7 +208,6 @@ export function validateOfflineToken(token: string, opts: ValidateOptions): Offl
   if (claims.off_exp === undefined || claims.off_exp === null) {
     return fail('MALFORMED', 'off_exp ausente');
   }
-  // Fase 8: gating por canal (defesa em profundidade offline; o servidor
   // já filtra no online via check-access). Token antigo sem `ch` = BOTH.
   if (opts.expectedChannel !== undefined) {
     const ch = claims.ch ?? ['BOTH'];

@@ -1,7 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
-import { Globe, Mail, ArrowUpRight, MessageCircle, Send } from "lucide-react";
+import { Globe, Mail, ArrowUpRight, MessageCircle, Send, Loader2, Check } from "lucide-react";
 import { Logo } from "@/components/ui";
 import { COMPANY } from "@/lib/company";
 import { scrollToTop, scrollToSelector } from "@/lib/scroll";
@@ -26,7 +27,7 @@ const columns: FooterColumn[] = [
     links: [
       { href: "#produtos", label: "Planos e preços" },
       { href: "#como-funciona", label: "Como funciona" },
-      { href: "#servicos", label: "Serviços sob medida" },
+      { href: "#servicos", label: "Soluções sob medida" },
     ],
   },
   {
@@ -51,8 +52,9 @@ const columns: FooterColumn[] = [
     title: "Legal",
     key: "legal",
     links: [
-      { href: "#faq", label: "Seus dados e a LGPD" },
-      { href: "#produtos", label: "Preços e condições" },
+      { href: "/privacidade", label: "Privacidade" },
+      { href: "/termos", label: "Termos de uso" },
+      { href: "/termos#cancelamento", label: "Cancelamento" },
       { href: `mailto:${SUPPORT_EMAIL}?subject=Privacidade%20e%20LGPD`, label: "Falar sobre privacidade" },
     ],
   },
@@ -71,9 +73,39 @@ const linkClassName =
   "rounded-sm text-body text-text2 transition-colors hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 export function Footer() {
+  const [nlEmail, setNlEmail] = useState("");
+  const [nlStatus, setNlStatus] = useState<"idle" | "sending" | "done" | "error">("idle");
+
   const goToTop = (e: React.MouseEvent) => {
     e.preventDefault();
     scrollToTop();
+  };
+
+  const submitNewsletter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (nlStatus === "sending") return;
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(nlEmail.trim())) {
+      setNlStatus("error");
+      return;
+    }
+    setNlStatus("sending");
+    try {
+      const res = await fetch("/api/support/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          visitorName: "Newsletter",
+          visitorEmail: nlEmail.trim(),
+          origin: "landpage",
+          triage: { topic: "newsletter", label: "Receber novidades" },
+          firstMessage: "Inscrição na newsletter da landing.",
+        }),
+      });
+      if (!res.ok) throw new Error("fail");
+      setNlStatus("done");
+    } catch {
+      setNlStatus("error");
+    }
   };
 
   const goToSection = (href: string) => (e: React.MouseEvent) => {
@@ -104,6 +136,34 @@ export function Footer() {
               <p>Pagamento seguro: Pix, boleto ou cartão.</p>
               <p>Dados tratados com cuidado, seguindo a lei de proteção de dados (LGPD).</p>
             </div>
+            {/* Newsletter capture */}
+            <form onSubmit={submitNewsletter} className="space-y-2" aria-label="Receber novidades">
+              <p className="text-caption font-medium text-text2">Receba novidades e dicas práticas</p>
+              <div className="flex gap-2">
+                <input
+                  type="email"
+                  value={nlEmail}
+                  onChange={(e) => { setNlEmail(e.target.value); if (nlStatus === "error") setNlStatus("idle"); }}
+                  placeholder="seu@email.com"
+                  aria-label="E-mail para newsletter"
+                  className="min-w-0 flex-1 rounded-base border border-line2 bg-bg1 px-3 py-2 text-caption text-text1 placeholder:text-text3 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
+                />
+                <button
+                  type="submit"
+                  disabled={nlStatus === "sending" || nlStatus === "done"}
+                  aria-label="Inscrever"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-base bg-accent px-3 text-accent-ink transition-colors hover:bg-accent-strong disabled:opacity-45"
+                >
+                  {nlStatus === "sending" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : nlStatus === "done" ? <Check className="h-4 w-4" aria-hidden="true" /> : <Send className="h-4 w-4" aria-hidden="true" />}
+                </button>
+              </div>
+              {nlStatus === "done" && (
+                <p className="text-caption text-ok" role="status">Inscrição recebida. Obrigado!</p>
+              )}
+              {nlStatus === "error" && (
+                <p className="text-caption text-danger" role="alert">E-mail inválido. Tente novamente.</p>
+              )}
+            </form>
             <div className="flex items-center gap-2">
               {socialLinks.map((social) => (
                 <a

@@ -15,8 +15,6 @@ function isUniqueViolation(e: unknown): boolean {
 
 const dateOrNull = (v: string | null | undefined): Date | null => (v ? new Date(v) : null);
 
-// Máquina mínima de estados (Fase 2). Provisionamento de Entitlements a partir
-// do contrato acontece na confirmação do pagamento (Fase 4, Billing) — criar
 // contrato NÃO autoriza nada por si só (default deny).
 const CONTRACT_FLOW: Record<string, string[]> = {
   DRAFT: ['ACTIVE', 'CANCELLED'],

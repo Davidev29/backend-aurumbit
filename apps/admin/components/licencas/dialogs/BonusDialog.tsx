@@ -5,6 +5,8 @@ import { TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Field, Input } from "@/components/ui/Field";
+import { DatePicker } from "@/components/ui/DatePicker";
+import { Checkbox } from "@/components/ui/Choice";
 import { RequirePerm } from "@/lib/auth/permissions";
 import { grantBonus } from "@/lib/licenses";
 
@@ -68,27 +70,19 @@ export function BonusDialog({
             />
           </Field>
           <div className="mb-4">
-            <label
-              htmlFor="bonus-lifetime"
-              className="flex items-center gap-2 min-h-[44px] cursor-pointer text-body text-text1"
-            >
-              <input
-                id="bonus-lifetime"
-                type="checkbox"
-                className="h-5 w-5 accent-accent"
-                checked={lifetime}
-                onChange={(e) => setLifetime(e.target.checked)}
-              />
-              Bônus vitalício (revogável, `ends_at` nulo)
-            </label>
+            <Checkbox
+              id="bonus-lifetime"
+              checked={lifetime}
+              onChange={setLifetime}
+              label="Bônus vitalício (revogável, `ends_at` nulo)"
+            />
           </div>
           {!lifetime && (
             <Field label="Prazo (término)" htmlFor="bonus-ends">
-              <Input
+              <DatePicker
                 id="bonus-ends"
-                type="date"
                 value={endsAt}
-                onChange={(e) => setEndsAt(e.target.value)}
+                onChange={setEndsAt}
               />
             </Field>
           )}

@@ -1,9 +1,6 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
 
-// Guarda admin + MFA stub p/ superfície `/v1/admin/dlq` (Fase 6).
-// TODO(auth real): trocar pela cadeia Jwt→Session→Mfa→Roles(`admin`)
-// com `@RequireMfa()`. Stub atual (mesmo padrão de `licensing/admin.guard.ts`):
 // - `x-role: admin` OU `x-service-token` (quando `ADMIN_INTERNAL_TOKEN` configurado);
 // - admin humano exige MFA step-up (`x-mfa: verified`); service bypassa o MFA
 //   (chamador máquina, segredo de 256 bits) mas continua auditado.

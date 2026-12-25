@@ -21,7 +21,10 @@ async function passthrough(req: NextRequest, id: string, suffix: string, method:
       return NextResponse.json({ code: "UPSTREAM_UNAVAILABLE", message: "Backend indisponível." }, { status: 502 });
     }
   }
-  return NextResponse.json({ ok: true, mock: true });
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }
 
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {

@@ -16,7 +16,8 @@ import { EmptyState } from "@/components/feedback/EmptyState";
 import { ErrorState } from "@/components/feedback/ErrorState";
 import { TimezoneBadge } from "@/components/shell/TimezoneBadge";
 import { Button } from "@/components/ui/Button";
-import { Field } from "@/components/ui/Field";
+import { Field, Select } from "@/components/ui/Field";
+import { Disclosure } from "@/components/ui/Disclosure";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, Td, Th } from "@/components/ui/table";
 import { getFinanceFacets, getProjection } from "@/lib/finance";
@@ -29,9 +30,6 @@ const PERIOD_OPTIONS: Array<{ value: Period; label: string }> = [
   { value: "month", label: "Mensal" },
   { value: "year", label: "Anual" },
 ];
-
-const SELECT_CLASS =
-  "w-full min-h-[44px] px-3 rounded-base text-body text-text1 bg-bg2 border border-line2 focus-ring";
 
 /**
  * Projeção receita×despesa (Fase 5 — agrega realizado + previsto por bucket).
@@ -132,9 +130,8 @@ export function ProjectionChart() {
           </div>
         </div>
         <Field label="Categoria" htmlFor="proj-category">
-          <select
+          <Select
             id="proj-category"
-            className={SELECT_CLASS}
             value={category}
             onChange={(e) => setCategory(e.target.value)}
           >
@@ -144,12 +141,11 @@ export function ProjectionChart() {
                 {c}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Field label="Produto" htmlFor="proj-product">
-          <select
+          <Select
             id="proj-product"
-            className={SELECT_CLASS}
             value={product}
             onChange={(e) => setProduct(e.target.value)}
           >
@@ -159,7 +155,7 @@ export function ProjectionChart() {
                 {p}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <div className="ml-auto">
           <TimezoneBadge />
@@ -235,8 +231,7 @@ export function ProjectionChart() {
           </div>
 
           {/* Alternativa textual acessível (WCAG AA): mesmos valores em tabela. */}
-          <details className="mt-3">
-            <summary>Ver dados em tabela (alternativa ao gráfico)</summary>
+          <Disclosure className="mt-3" summary="Ver dados em tabela (alternativa ao gráfico)">
             <div className="mt-2">
               <Table
                 caption={`Projeção receita × despesa (${data.points.length} buckets)`}
@@ -265,7 +260,7 @@ export function ProjectionChart() {
                 ))}
               </Table>
             </div>
-          </details>
+          </Disclosure>
         </>
       )}
     </div>

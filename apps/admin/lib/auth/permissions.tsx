@@ -4,7 +4,6 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 import type { ReactNode } from "react";
 import { apiGet } from "../api/client";
 import type { MeResponse } from "../types";
-import { MOCK_ME_ADMIN } from "../mocks";
 import { ForbiddenState } from "@/components/feedback/ForbiddenState";
 
 interface AuthState {
@@ -20,8 +19,7 @@ const AuthContext = createContext<AuthState>({ me: null, loading: true, error: n
  * Provedor de identidade do Admin.
  * - Caminho rápido: espelha o cookie legível `aurum_claims` no mount (menu
  *   instantâneo, sem flicker) e reconcilia com `/api/auth/me` em seguida.
- * - Sem sessão e sem backend: assume admin mock p/ desenvolvimento
- *   (frontend-first; TODO(backend pronto): remover fallback mock).
+ * - Sem sessão/erro: `me` fica null e o erro é exposto (nunca inventa identidade).
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<MeResponse | null>(null);
@@ -63,11 +61,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setError(null);
         }
       })
-      .catch(() => {
-        // Stub Fase 2: sem backend, assume admin mock p/ desenvolvimento.
+      .catch((err: unknown) => {
+        // Sem identidade real não há sessão de operador: nunca assume admin.
         if (!cancelled) {
-          setMe(MOCK_ME_ADMIN);
-          setError(null);
+          setMe(null);
+          setError(err instanceof Error ? err.message : "Não foi possível carregar a identidade.");
         }
       })
       .finally(() => {

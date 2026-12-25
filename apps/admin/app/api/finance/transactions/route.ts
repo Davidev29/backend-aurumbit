@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import type { TransactionKind } from "@/lib/types";
-import { apiUrlFor, requireOrgId, upstreamAuthHeaders, upstreamRequiredOr502 } from "@/lib/api/upstream";
+import { apiUrlFor, orgIdFrom, requireOrgId, upstreamAuthHeaders, upstreamRequiredOr502 } from "@/lib/api/upstream";
 
 const API_INTERNAL_URL = apiUrlFor("finance");
 const KINDS: TransactionKind[] = ["RECEITA", "DESPESA"];
@@ -35,7 +35,7 @@ function mapTransaction(row: Record<string, unknown>) {
 export async function GET(req: NextRequest) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
   const q = req.nextUrl.searchParams;
-  const orgId = req.headers.get("x-org-id") ?? "";
+  const orgId = orgIdFrom(req);
   const cursor = q.get("cursor");
   const limit = Number(q.get("limit")) || 20;
 

@@ -124,7 +124,6 @@ export function CheckoutClient({ code, planId }: { code: string | null; planId: 
         window.location.href = result.asaasUrl;
         return;
       }
-      // Fase 8: sessão nasce PENDING — `done` só com licença (polling abaixo).
       setSession(result);
       setStatus("pending");
     } catch {

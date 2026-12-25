@@ -109,7 +109,6 @@ describe('eventId de outbox x jobId do relay (formato canônico)', () => {
 
   it('o formato ANTERIOR da confirmação era rejeitado (motivo da regressão)', () => {
     // 2 segmentos (bug D1-5, `billing-payment-confirmed:<id>`) → LANÇAVA
-    // `Custom Id cannot contain :`, abortava o tick e travava TODOS os domínios.
     expect(isCanonicalJobId('billing-payment-confirmed:pay_abc')).toBe(false);
     // O `:confirmed` que o flow-service acrescentava dava 3 segmentos e passava
     // por ACIDENTE (mesmo por onde `recon:<id>:<dia>` passa) — mas confunde o

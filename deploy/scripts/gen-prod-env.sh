@@ -86,17 +86,18 @@ TMP="$(mktemp "${OUT}.tmp.XXXXXX")"
 trap 'rm -f "$TMP" "$KEY_TMP"' EXIT
 
 cat > "$TMP" <<EOF
-# .env.prod.new — GERADO em $(date -u +%Y-%m-%dT%H:%M:%SZ) por deploy/scripts/gen-prod-env.sh
-# Runtime SQLite único (banco + fila no mesmo arquivo).
-# COMPLETE os TROCAR_* no cofre (Asaas/Resend) antes de renomear para .env.prod.
-# chmod 600 aplicado. NUNCA commitar. Cópia cifrada off-VPS obrigatória
-# (ver docs/RUNBOOKS/env-prod.md) — INCLUINDO a master key de licenças.
+# .env.prod.new - GERADO em $(date -u +%Y-%m-%dT%H:%M:%SZ) por deploy/scripts/gen-prod-env.sh
+# Runtime SQLite unico (banco + fila no mesmo arquivo).
+# COMPLETE os TROCAR_* no cofre (Asaas/Resend) antes de usar em producao.
+# chmod 600 aplicado. NUNCA commitar. Copia cifrada off-VPS obrigatoria
+# (ver docs/RUNBOOKS/env-prod.md) - INCLUINDO a master key de licencas.
 
 NODE_ENV=production
+HOST=127.0.0.1
 PORT=3000
 LOG_LEVEL=info
 
-# Banco + fila (SQLite único). O diretório é o ReadWritePaths das units systemd.
+# Banco + fila (SQLite unico). O diretorio e o ReadWritePaths das units systemd.
 DATABASE_URL_SQLITE=file:/var/lib/aurum/aurumbit.db
 QUEUE_DRIVER=sqlite
 
@@ -104,30 +105,24 @@ JWT_SECRET=${JWT_SECRET}
 JWT_ISS=aurum-bit
 JWT_AUD=aurum-clients
 JWT_TTL=15m
-# AUTH_JWT_SECRET: NAO gerar aqui. O AuthService emite com ele (tem precedencia
-# sobre JWT_SECRET) mas o JwtAuthGuard valida SO com JWT_SECRET -- divergentes
-# = 401 em toda request. O env.schema.ts agora rejeita a divergencia no boot;
-# a correcao e NAO declarar a variavel (ou declarar com valor IDENTICO).
+# AUTH_JWT_SECRET: NAO gerar aqui. Se declarar, deve ser IDENTICO a JWT_SECRET.
 # (Sem crases neste bloco: o heredoc e nao-quoted, crase = command substitution.)
 
-# Chave dedicada do segredo TOTP (D2-3): o boot em producao ABORTA sem ela.
-# NAO derivar de JWT_SECRET (rotacionar o JWT derrubaria o MFA de todo mundo).
-# INCLUA no backup cifrado OFF-VPS: perde-la torna TODO segredo TOTP ilegivel.
+# Chave dedicada do segredo TOTP: obrigatoria em producao.
+# NAO derivar de JWT_SECRET. INCLUA no backup cifrado OFF-VPS.
 MFA_ENC_KEY=${MFA_ENC_KEY}
-# MFA_ENC_KEY_PREVIOUS=<chave-anterior[,chave-antiga]> -- comentada de proposito:
-# so entra na ROTACAO (lista separada por virgula) e vazia reprovaria o piso
-# min(1) do schema. No primeiro deploy nao existe chave anterior.
+# MFA_ENC_KEY_PREVIOUS=<chave-anterior[,chave-antiga]> -- so na rotacao.
 
+# CORS (browser). BFF server-side nao depende disso, mas manter origens reais.
 CORS_ORIGIN=https://aurumbit.com
-CORS_ORIGINS=https://aurumbit.com
+CORS_ORIGINS=https://aurumbit.com,https://admin.aurumbit.com
 
 INTERNAL_WEBHOOK_KEY=${INTERNAL_WEBHOOK_KEY}
 INTERNAL_PROJECTION_KEY=${INTERNAL_PROJECTION_KEY}
 
-# Master key de licenças: SÓ o caminho (o valor está no arquivo 0600 gerado junto).
+# Master key de licencas: SO o caminho (o valor esta no arquivo 0600 gerado junto).
 LICENSE_MASTER_KEY_PATH=/etc/aurum/license-master-key
 # LICENSE_MASTER_KEY_PREVIOUS_PATH=
-# REMOVIDO (E8): LICENSE_KEY_ENC_KEY — não recriar.
 
 ASAAS_API_URL=https://api.asaas.com/api/v3
 ASAAS_API_KEY=TROCAR_ASAAS_API_KEY_PROD_DO_COFRE
@@ -140,7 +135,10 @@ RESEND_FROM=no-reply@aurumbit.com
 NEXT_PUBLIC_API_URL=https://api.aurumbit.com
 NEXT_PUBLIC_SITE_URL=https://aurumbit.com
 API_INTERNAL_URL=http://127.0.0.1:3000
-# ADMIN_DEV_OPEN: AUSENTE EM PROD — nunca adicionar (incidente se existir).
+# ADMIN_DEV_OPEN: AUSENTE EM PROD - nunca adicionar.
+
+# Acesso staff do painel admin (fail-closed quando vazio).
+ADMIN_STAFF_EMAILS=admin@aurumbit.com.br
 
 OTEL_SERVICE_NAME=aurum-api
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
@@ -152,13 +150,14 @@ trap - EXIT
 
 echo "OK: gerado '$OUT' + master key '$KEY_OUT' (chmod 600). Nenhum segredo impresso acima — por design."
 echo ""
-echo "CHECKLIST PÓS-GERAÇÃO (obrigatório antes do primeiro boot prod):"
-echo "  [ ] 1. Completar TROCAR_* (Asaas PROD + Resend PROD) via cofre — nunca em chat/log."
+echo "CHECKLIST POS-GERACAO (obrigatorio antes do primeiro boot prod):"
+echo "  [ ] 1. Completar TROCAR_* (Asaas PROD + Resend PROD) via cofre - nunca em chat/log."
 echo "  [ ] 2. CHECKPOINT DA CHAVE: incluir '$KEY_OUT' no backup cifrado"
-echo "         E guardar cópia cifrada OFF-VPS (ex. gpg -c + rclone) ANTES de emitir"
-echo "         a primeira licença real. Perder a master key = licenças indecifráveis."
-echo "  [ ] 3. Instalar o env em /etc/aurum/api.env (chmod 600, dono aurum) e a"
+echo "         E guardar copia cifrada OFF-VPS (ex. gpg -c + rclone) ANTES de emitir"
+echo "         a primeira licenca real. Perder a master key = licencas indecifraveis."
+echo "  [ ] 3. Instalar o env em /etc/aurum/aurum.env (chmod 600, dono aurum) e a"
 echo "         master key em /etc/aurum/license-master-key (chmod 600)."
+echo "         (Todas as units systemd leem /etc/aurum/aurum.env.)"
 echo "  [ ] 4. Confirmar ADMIN_DEV_OPEN ausente no arquivo final."
-echo "  [ ] 5. Rebuild do portal/admin APÓS fixar NEXT_PUBLIC_* (assam no build)."
+echo "  [ ] 5. Rebuild do portal/admin APOS fixar NEXT_PUBLIC_* (assam no build)."
 echo "  [ ] 6. Boot: sem fail-fast; reveal deixa de dar 409; gitleaks limpo."

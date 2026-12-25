@@ -46,7 +46,6 @@ export async function POST(req: NextRequest) {
   }
 
   if (!API_INTERNAL_URL) {
-    // Stub honesto: gera máscaras locais, sem plaintext real.
     const batchId = Math.random().toString(36).slice(2, 10);
     const items = Array.from({ length: qty as number }, (_, i) => ({
       licenseId: `trial-${batchId}-${i + 1}`,

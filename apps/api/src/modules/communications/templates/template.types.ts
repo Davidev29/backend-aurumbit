@@ -1,5 +1,3 @@
-// Tipos dos templates de e-mail (Fase 4, PROJECT.md §6).
-// Stubs versionados v1: cada template declara `requiredVars` mínimas, sem
 // PII sensível (sem e-mail cru, nome, CPF, chave completa — só refs
 // mascaradas/opacas + links opacos de TTL curto gerados pelo produtor).
 

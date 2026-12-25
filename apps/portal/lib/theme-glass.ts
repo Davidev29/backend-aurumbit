@@ -159,7 +159,6 @@ export function playThemeGlass(
 
     let transitionRef: ViewTransitionLike | null = null;
 
-    // Origem (fallback: centro, unificado com o VT legado).
     let W = 0;
     let H = 0;
     let cx = 0;

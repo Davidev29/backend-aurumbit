@@ -4,7 +4,11 @@ import { useState } from "react";
 import { Moon, Sun } from "lucide-react";
 import { useTheme } from "@/lib/theme";
 import { Button } from "@/components/ui/Button";
-import { Field, Input, PasswordInput } from "@/components/ui/Field";
+import { Field, FileInput, Input, NumberInput, PasswordInput } from "@/components/ui/Field";
+import { Select } from "@/components/ui/Select";
+import { DatePicker } from "@/components/ui/DatePicker";
+import { Checkbox, RadioGroup, Switch } from "@/components/ui/Choice";
+import { Disclosure } from "@/components/ui/Disclosure";
 import { Badge } from "@/components/ui/Badge";
 import { Table, Th, Td, Pager, EmptyState, ErrorState } from "@/components/ui/table";
 import { Dialog, DestructiveConfirm } from "@/components/ui/Dialog";
@@ -18,6 +22,12 @@ export default function DsPage() {
   const [dialog, setDialog] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [code, setCode] = useState("");
+  const [selectValue, setSelectValue] = useState("");
+  const [date, setDate] = useState("");
+  const [num, setNum] = useState("1");
+  const [checked, setChecked] = useState(false);
+  const [radio, setRadio] = useState<"a" | "b">("a");
+  const [sw, setSw] = useState(true);
 
   return (
     <div className="min-h-screen bg-bg0 text-text1 p-6">
@@ -40,6 +50,7 @@ export default function DsPage() {
             <Button variant="secondary">Secundário</Button>
             <Button variant="destructive">Excluir</Button>
             <Button variant="ghost">Fantasma</Button>
+            <Button variant="quiet">Discreto</Button>
             <Button variant="primary" size="sm" title="Ação compacta (uso restrito)">
               Pequeno
             </Button>
@@ -79,6 +90,56 @@ export default function DsPage() {
           <Field label="Valor (mono + tabular)" hint="Números sempre tabulares, coluna à direita.">
             <Input mono defaultValue="R$ 1.234,56" />
           </Field>
+        </section>
+
+        <section className="rounded-card border border-line1 bg-bg1 shadow-1 p-5">
+          <h2 className="text-section mt-0">Controles customizados (zero nativo)</h2>
+          <div className="grid gap-x-4 sm:grid-cols-2">
+            <Field label="Select (listbox ARIA)" htmlFor="ds-select">
+              <Select id="ds-select" value={selectValue} onChange={(e) => setSelectValue(e.target.value)}>
+                <option value="">Todos</option>
+                <option value="a">Opção A</option>
+                <option value="b">Opção B</option>
+                <option value="c" disabled>
+                  Opção C (indisponível)
+                </option>
+              </Select>
+            </Field>
+            <Field label="Data (calendário próprio)" htmlFor="ds-date">
+              <DatePicker id="ds-date" value={date} onChange={setDate} />
+            </Field>
+            <Field label="Número (stepper próprio)">
+              <NumberInput value={num} onChange={(e) => setNum(e.target.value)} min={0} max={10} />
+            </Field>
+            <Field label="Arquivo (dropzone próprio)">
+              <FileInput accept="image/*" hint="PNG/JPG até 5 MB" />
+            </Field>
+          </div>
+          <div className="mb-4">
+            <Checkbox
+              id="ds-check"
+              checked={checked}
+              onChange={setChecked}
+              label="Checkbox customizado"
+              description="Elemento nativo invisível; pintura própria."
+            />
+          </div>
+          <RadioGroup
+            name="ds-radio"
+            label="Radio em cartões"
+            variant="cards"
+            className="mb-4 grid gap-2 sm:grid-cols-2"
+            value={radio}
+            onChange={setRadio}
+            options={[
+              { value: "a", label: "Opção A", hint: "Descrição curta da opção A." },
+              { value: "b", label: "Opção B", hint: "Descrição curta da opção B." },
+            ]}
+          />
+          <Switch id="ds-switch" checked={sw} onChange={setSw} label="Switch customizado" />
+          <Disclosure className="mt-4" summary="Disclosure (substitui details/summary)">
+            <p className="m-0 py-1 text-callout text-text2">Conteúdo revelado com animação de grid.</p>
+          </Disclosure>
         </section>
 
         <section className="rounded-card border border-line1 bg-bg1 shadow-1 p-5">

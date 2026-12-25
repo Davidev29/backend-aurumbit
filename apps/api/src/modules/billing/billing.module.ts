@@ -7,11 +7,9 @@ import { BillingReconciliationCron } from './reconcile.cron';
 import { BillingReconciliationService } from './reconcile.service';
 import { BillingService } from './billing.service';
 
-// Fase 4 — Billing core (cobrança Asaas sandbox-first por adaptador em
 // libs/asaas-adapter; webhook controller em outro workstream).
 // Persistência via Prisma/SQLite (PrismaModule global); sem acesso a outros
 // domínios.
-// Aditivo workstream workers/outbox (Fase 4): fluxo canônico Order→Payment +
 // webhook mock + relay outbox (jobId=eventId). Núcleo acima preservado.
 @Module({
   controllers: [BillingController, BillingFlowController],

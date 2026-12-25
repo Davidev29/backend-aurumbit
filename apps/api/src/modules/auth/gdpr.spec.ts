@@ -2,7 +2,6 @@ import { AuthService } from './auth.service';
 import { InMemoryAuthRepository } from './auth.repository';
 import { AuthError } from './auth.types';
 
-// Fase 6 — GDPR no domínio auth (stub→real mínimo).
 // - export: JSON portável, e-mail mascarado, SEM passwordHash/hashes de token/segredo MFA.
 // - anonymize: revoga sessões, limpa credencial, apaga e-mail, marca DELETED,
 //   emite outbox sem PII. O 409 `ACTIVE com vigência` vive no domínio customers

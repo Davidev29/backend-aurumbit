@@ -1,11 +1,9 @@
 #!/usr/bin/env node
-// Smoke/carga stub — Fase 6 (sem deps: só `fetch` global do Node 20+).
 // Portável p/ k6 depois (ver bloco K6_* no fim): mesma matriz de checagens.
 //
 // Alvos (docs/SLOs.md):
 // - check-access p99 < 50ms (local, sem banco externo; em staging considerar o SLO)
 // - webhook Asaas ack < 2s (só path de recepção: valida + persiste RECEIVED + 200)
-// - /metrics contém as séries Fase 6
 //
 // Uso:
 //   node deploy/load/smoke.js [--base http://localhost:3000] [--n 100] [--token ...]
@@ -77,7 +75,6 @@ async function main() {
     rec('ready', 'SKIP', String(e?.message ?? e));
   }
 
-  // 3. /metrics contém séries Fase 6 (+ eco de correlationId)
   try {
     const cid = `smoke-${Date.now()}`;
     const { res, ms } = await timedFetch(`${BASE}/metrics`, { headers: { 'x-correlation-id': cid } });

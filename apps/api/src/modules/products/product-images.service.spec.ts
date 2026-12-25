@@ -5,9 +5,13 @@ import { NotFoundException } from '@nestjs/common';
 import { createTestDb, type TestDb } from '../../common/testing/sqlite-test-db';
 import {
   MAX_IMAGE_BYTES,
+  MAX_VIDEO_BYTES,
   ProductImagesService,
   assertValidImage,
+  assertValidMedia,
   extensionFor,
+  maxBytesFor,
+  mediaKindFor,
 } from './product-images.service';
 
 jest.setTimeout(30_000);
@@ -46,6 +50,35 @@ describe('extensionFor/assertValidImage (upload: image/* até 5MB)', () => {
     expect(
       assertValidImage({ ...png, size: 4, buffer: Buffer.from([137, 80, 78, 71]) }),
     ).toBe('.png');
+  });
+});
+
+describe('mídia: vídeo (allowlist + teto próprio)', () => {
+  it('aceita vídeos da allowlist com extensão e teto de 50MB', () => {
+    expect(extensionFor('video/mp4')).toBe('.mp4');
+    expect(extensionFor('video/webm')).toBe('.webm');
+    expect(extensionFor('VIDEO/MP4')).toBe('.mp4');
+    expect(mediaKindFor('video/mp4')).toBe('video');
+    expect(mediaKindFor('image/png')).toBe('image');
+    expect(maxBytesFor('video/mp4')).toBe(MAX_VIDEO_BYTES);
+    expect(maxBytesFor('image/png')).toBe(MAX_IMAGE_BYTES);
+  });
+
+  it('vídeo acima de 5MB passa, acima de 50MB não', () => {
+    const mp4 = { originalname: 'demo.mp4', mimetype: 'video/mp4', buffer: Buffer.from([1]) };
+    expect(() => assertValidMedia({ ...mp4, size: MAX_IMAGE_BYTES + 1 })).not.toThrow();
+    expect(() => assertValidMedia({ ...mp4, size: MAX_VIDEO_BYTES + 1 })).toThrow(/50MB/);
+    expect(assertValidMedia({ ...mp4, size: 8 })).toEqual({
+      ext: '.mp4',
+      kind: 'video',
+      maxBytes: MAX_VIDEO_BYTES,
+    });
+  });
+
+  it('assertValidImage continua estrito (rejeita vídeo)', () => {
+    expect(() =>
+      assertValidImage({ originalname: 'v.mp4', mimetype: 'video/mp4', size: 8, buffer: Buffer.from([1]) }),
+    ).toThrow(/apenas image/);
   });
 });
 

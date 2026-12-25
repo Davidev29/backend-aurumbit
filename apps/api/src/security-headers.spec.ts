@@ -4,7 +4,6 @@ import request from 'supertest';
 import { parseAllowlist, securityHelmetOptions } from './common/http/security';
 import { isSameOriginRequest } from './modules/auth/csrf';
 
-// Fase 6 — Segurança final: headers presentes, CORS fail-closed, CSRF same-origin.
 describe('Headers de segurança (helmet explícito)', () => {
   async function getHeaders(): Promise<Record<string, string>> {
     const app = express();

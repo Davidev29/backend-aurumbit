@@ -1,4 +1,3 @@
-// Reconciliação billing × Asaas (Fase 4, PROJECT.md §5).
 // - hourly (pendentes <7d) + daily 03:00 America/Sao_Paulo (30d).
 // - Pagina o Asaas (`listPayments`), compara `externalId → status/valor`,
 //   cria evento sintético `RECONCILIATION` (`recon:<id>:<data>`) pelo MESMO
@@ -253,7 +252,6 @@ export class BillingReconciliationService {
   }
 
   private diverge(externalId: string, divergences: string[]): void {
-    // Alerta (e-mail admin vive no workstream communications — TODO fwd).
     this.logger.warn(
       JSON.stringify({
         event: 'billing.recon.diverged',

@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthJsonHeaders } from "@/lib/api/upstream";
-import { mockSubscriptionById } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
@@ -9,7 +8,6 @@ const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
  * BFF `POST /api/billing/subscriptions/:id/cancel` → Nest
  * `POST /v1/billing/subscriptions/:id/cancel` (exige `billing.manage`).
  * Repassa `Idempotency-Key` (PROJECT §5); gera uma se ausente.
- * TODO(backend pronto): este stub sai — proxy integral abaixo assume.
  */
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -39,26 +37,10 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     return res;
   }
 
-  const sub = mockSubscriptionById(params.id);
-  if (!sub) {
-    return NextResponse.json({ code: "NOT_FOUND", message: "Assinatura não encontrada." }, { status: 404 });
-  }
-  if (sub.status === "CANCELLED" || sub.status === "EXPIRED") {
-    return NextResponse.json(
-      { code: "INVALID_TRANSITION", message: "Assinatura já encerrada." },
-      { status: 422 },
-    );
-  }
-  if (typeof body.motivo !== "string" || body.motivo.trim().length < 10 || body.confirmacao !== true) {
-    return NextResponse.json(
-      { code: "BAD_REQUEST", message: "Motivo (mín. 10) e confirmação são obrigatórios." },
-      { status: 400 },
-    );
-  }
-  const auditId = newKey();
-  const res = NextResponse.json({ subscriptionId: params.id, status: "CANCELLED", auditId });
-  res.headers.set("X-Aurum-Audit", auditId);
-  return res;
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }
 
 function newKey(): string {

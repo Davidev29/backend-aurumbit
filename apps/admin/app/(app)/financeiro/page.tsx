@@ -15,7 +15,8 @@ import { ReceivableTable } from "@/components/finance/ReceivableTable";
 import { TransactionTable } from "@/components/finance/TransactionTable";
 import { TimezoneBadge } from "@/components/shell/TimezoneBadge";
 import { Button } from "@/components/ui/Button";
-import { Input, Field } from "@/components/ui/Field";
+import { Input, Field, Select } from "@/components/ui/Field";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Pager } from "@/components/ui/table";
 import { RequirePerm, useCan, useMe } from "@/lib/auth/permissions";
@@ -51,9 +52,6 @@ const TABS: Array<{ id: Tab; label: string; hint: string }> = [
 
 const PAYABLE_STATUSES = ["", "PREVISTO", "PENDENTE", "PAGO", "VENCIDO", "CANCELADO"] as const;
 const RECEIVABLE_STATUSES = ["", "PREVISTO", "PENDENTE", "RECEBIDO", "VENCIDO", "CANCELADO"] as const;
-
-const SELECT_CLASS =
-  "w-full min-h-[44px] px-3 rounded-base text-body text-text1 bg-bg2 border border-line2 focus-ring";
 
 /**
  * Financeiro real (Fase 5 — REQUIREMENTS §3, PROJECT §3/§5).
@@ -311,9 +309,8 @@ function FilterBar({
         onSubmit={(e) => e.preventDefault()}
       >
         <Field label="Estado" htmlFor={`fin-status-${exportScope}`}>
-          <select
+          <Select
             id={`fin-status-${exportScope}`}
-            className={SELECT_CLASS}
             value={f.status}
             onChange={(e) => {
               f.setStatus(e.target.value);
@@ -325,7 +322,7 @@ function FilterBar({
                 {s === "" ? "Todos os estados" : s}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Field label="Categoria" htmlFor={`fin-cat-${exportScope}`}>
           <Input
@@ -339,23 +336,21 @@ function FilterBar({
           />
         </Field>
         <Field label="De" htmlFor={`fin-from-${exportScope}`}>
-          <Input
+          <DatePicker
             id={`fin-from-${exportScope}`}
-            type="date"
             value={f.from}
-            onChange={(e) => {
-              f.setFrom(e.target.value);
+            onChange={(v) => {
+              f.setFrom(v);
               onChange();
             }}
           />
         </Field>
         <Field label="Até" htmlFor={`fin-to-${exportScope}`}>
-          <Input
+          <DatePicker
             id={`fin-to-${exportScope}`}
-            type="date"
             value={f.to}
-            onChange={(e) => {
-              f.setTo(e.target.value);
+            onChange={(v) => {
+              f.setTo(v);
               onChange();
             }}
           />
@@ -427,7 +422,6 @@ function PayablesPanel({ onSettled, onTrace }: { onSettled: () => void; onTrace:
     setError(null);
     // Recorte rápido (efetivadas/aguardando/atrasadas) é aplicado no cliente
     // sobre a página — o backend filtra por estado único; sem ele, buscamos
-    // todos e recortamos por grupo (mantém paginação do stub + real).
     listPayables(
       {
         status: f.quick !== "todas" ? null : f.status || null,
@@ -606,9 +600,8 @@ function TransactionsPanel() {
         onSubmit={(e) => e.preventDefault()}
       >
         <Field label="Tipo" htmlFor="txn-kind">
-          <select
+          <Select
             id="txn-kind"
-            className={SELECT_CLASS}
             value={kind}
             onChange={(e) => {
               setKind(e.target.value as "" | TransactionKind);
@@ -618,7 +611,7 @@ function TransactionsPanel() {
             <option value="">Receitas + despesas</option>
             <option value="RECEITA">Receita</option>
             <option value="DESPESA">Despesa</option>
-          </select>
+          </Select>
         </Field>
         <Field label="Categoria" htmlFor="fin-cat-transactions">
           <Input
@@ -632,23 +625,21 @@ function TransactionsPanel() {
           />
         </Field>
         <Field label="De" htmlFor="fin-from-transactions">
-          <Input
+          <DatePicker
             id="fin-from-transactions"
-            type="date"
             value={f.from}
-            onChange={(e) => {
-              f.setFrom(e.target.value);
+            onChange={(v) => {
+              f.setFrom(v);
               pg.reset();
             }}
           />
         </Field>
         <Field label="Até" htmlFor="fin-to-transactions">
-          <Input
+          <DatePicker
             id="fin-to-transactions"
-            type="date"
             value={f.to}
-            onChange={(e) => {
-              f.setTo(e.target.value);
+            onChange={(v) => {
+              f.setTo(v);
               pg.reset();
             }}
           />

@@ -1,4 +1,3 @@
-// Consumidores `finance.bill-pay` + `finance.auto-charge` (automação, Fase 5+).
 // - `jobId = finance:bill-pay:<idempotencyKey>` / `finance:auto-charge:<idempotencyKey>`
 //   na produção (dedupe da fila; duplo enqueue não duplica pagamento).
 // - Envelope inválido → DLQ direto (poison; retry não ajuda).

@@ -33,7 +33,6 @@ export const ERROR_CODES = [
   "EXPIRED",
   "OFFLINE_EXPIRED",
   "LICENSE_DEGRADED",
-  // Fase 2 (guards + shared): limite de máquinas (REQUIREMENTS §2).
   "DEVICE_LIMIT",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -77,7 +76,6 @@ export function isApiError(v: unknown): v is ApiError {
   return typeof o.code === "string" && typeof o.message === "string";
 }
 
-// Fase 2 — DTOs zod por domínio (contrato HTTP v1 público).
 export * from "./auth";
 export * from "./customers";
 export * from "./products";

@@ -1,4 +1,4 @@
-import { Expose } from 'class-transformer';
+import { Expose, Type } from 'class-transformer';
 import {
   IsDateString,
   IsInt,
@@ -10,8 +10,6 @@ import {
   MinLength,
 } from 'class-validator';
 
-// DTOs Finance core (Fase 5). TS camelCase, fio snake_case via @Expose
-// (padrão Fase 3/4). Org sempre via header `x-org-id` (guard), nunca no body.
 
 export class CreateCategoryDto {
   @IsString()
@@ -178,6 +176,7 @@ export class FinanceListQueryDto {
   to?: string;
 
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(1)
   limit?: number;

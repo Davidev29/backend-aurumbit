@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthJsonHeaders } from "@/lib/api/upstream";
-import { mockIssueProductLicense, mockProductByCode } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
@@ -12,7 +11,6 @@ const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
  * upstream real é descartado aqui.
  * Mapeamento real: `{ ownerType: "CUSTOMER", ownerId: customerId,
  * productId: <code do produto, id opaco cross-schema>, planId, kind }`.
- * TODO(backend pronto): remover stub — proxy abaixo assume.
  */
 export async function POST(req: NextRequest, { params }: { params: { code: string } }) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -36,7 +34,7 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
     );
   }
   // A UI passa `PlanView.billingInterval` (`MONTH`/`YEAR`); o Nest real espera
-  // `monthly`/`annual` — normaliza aqui (stub ignora o kind).
+  // `monthly`/`annual` — normaliza aqui.
   const rawKind = typeof body.kind === "string" ? body.kind.toLowerCase() : "";
   const kind = rawKind === "month" ? "monthly" : rawKind === "year" ? "annual" : rawKind;
   if (kind !== "monthly" && kind !== "annual") {
@@ -90,17 +88,9 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
     }
   }
 
-  const product = mockProductByCode(params.code);
-  if (!product) {
-    return NextResponse.json({ code: "NOT_FOUND", message: "Produto não encontrado." }, { status: 404 });
-  }
   return NextResponse.json(
-    mockIssueProductLicense(params.code, {
-      customerId: body.customerId as string,
-      planId: body.planId as string,
-      kind: kind as "monthly" | "annual",
-    }),
-    { status: 201 },
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
   );
 }
 

@@ -3,6 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { JwtService } from '../auth/jwt.service';
 import { InMemorySessionLookup, SESSION_LOOKUP } from '../auth/session-lookup.port';
 import { InMemoryMembershipLookup, MEMBERSHIP_LOOKUP } from '../auth/membership-lookup.port';
+import { PrismaMembershipLookup } from '../auth/prisma-membership-lookup';
 import { CustomerScopeGuard } from './customer-scope.guard';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { MfaGuard } from './mfa.guard';
@@ -10,6 +11,8 @@ import { PrismaSessionLookup } from '../auth/prisma-session-lookup';
 import { RolesGuard } from './roles.guard';
 import { SessionGuard } from './session.guard';
 import { VerifiedEmailGuard } from './verified-email.guard';
+import { PrismaModule } from '../prisma/prisma.module';
+import { PrismaService } from '../prisma/prisma.service';
 
 /**
  * Cadeia de guards compartilhada (ordem de avaliação = ordem dos
@@ -27,15 +30,25 @@ import { VerifiedEmailGuard } from './verified-email.guard';
  * sem tocar nos guards.
  */
 @Module({
+  imports: [PrismaModule],
   providers: [
     JwtService,
-    // `SESSION_LOOKUP`: sessões reais via Prisma/SQLite por padrão;
-    // testes/CI usam `AUTH_REPO=memory` (mesma convenção de auth.module).
     {
       provide: SESSION_LOOKUP,
-      useClass: process.env.AUTH_REPO === 'memory' ? InMemorySessionLookup : PrismaSessionLookup,
+      useFactory: (prisma?: PrismaService) => {
+        if (process.env.AUTH_REPO === 'memory' || !prisma) return new InMemorySessionLookup();
+        return new PrismaSessionLookup(prisma);
+      },
+      inject: [{ token: PrismaService, optional: true }],
     },
-    { provide: MEMBERSHIP_LOOKUP, useClass: InMemoryMembershipLookup },
+    {
+      provide: MEMBERSHIP_LOOKUP,
+      useFactory: (prisma?: PrismaService) => {
+        if (process.env.AUTH_REPO === 'memory' || !prisma) return new InMemoryMembershipLookup();
+        return new PrismaMembershipLookup(prisma);
+      },
+      inject: [{ token: PrismaService, optional: true }],
+    },
     // Classes registradas p/ injeção/export; APP_GUARD abaixo cria as
     // instâncias globais (mesma ordem de avaliação).
     JwtAuthGuard,

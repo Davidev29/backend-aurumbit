@@ -26,3 +26,7 @@ prisma/sqlite/*.db
 prisma/sqlite/*.db-journal
 prisma/sqlite/*.db-wal
 prisma/sqlite/*.db-shm
+
+# Artefatos gerados / fontes pesadas (não versionar)
+analise-marketing-aurumbit.pdf
+ASSETS/videos para landpage/

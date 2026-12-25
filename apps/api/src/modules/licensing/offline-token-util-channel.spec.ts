@@ -5,7 +5,6 @@ import {
   parseOfflineToken,
 } from './offline-token.util';
 
-// Fase 8 — channel no token HMAC legado (flow in-memory). Puro, sem I/O.
 
 describe('offline-token.util channel (Fase 8)', () => {
   it('mint carrega ch; ausente no parse antigo → BOTH (compat)', () => {

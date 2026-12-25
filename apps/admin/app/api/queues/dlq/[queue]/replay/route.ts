@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthJsonHeaders } from "@/lib/api/upstream";
-import { mockDlqReplay } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
@@ -10,7 +9,6 @@ const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
  * `POST /v1/queues/dlq/:queue/replay` (re-enfileira + audit `queue.replay`).
  * Exige `billing.manage` (só admin) + motivo >= 10 + `confirmacao: true`;
  * o backend real valida e responde 403 sem a permissão.
- * Stub: registra a intenção localmente até o backend real da Fase 6 existir.
  */
 export async function POST(req: NextRequest, { params }: { params: { queue: string } }) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -65,6 +63,8 @@ export async function POST(req: NextRequest, { params }: { params: { queue: stri
     }
   }
 
-  // TODO(backend real Fase 6): remover stub — replay real + audit `queue.replay` no Nest.
-  return NextResponse.json(mockDlqReplay(params.queue));
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }

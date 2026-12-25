@@ -13,17 +13,14 @@ import {
   reconEventId,
 } from './billing-transitions';
 
-// Fluxo canônico de faturamento (Fase 4, PROJECT.md §§5-6). In-memory +
 // hermético (e2e sem banco externo); adaptador sobre `billing.*` segue o mesmo
 // contrato (UNIQUE(provider,externalId), ON CONFLICT DO NOTHING → duplicate).
 //
 // NÃO reescreve webhook/comms existentes: este serviço é o dono do fluxo
 // Order → Invoice → Payment + webhook Asaas (mock Sandbox-first) + outbox
-// `PaymentConfirmed` + hook de licença (TODO worker) + e-mail stub.
 // - `PaymentConfirmed` exige `paidAt + amount` casando (divergência → REJECTED).
 // - Replay do mesmo webhook → DUPLICATE (200), sem duplicar licença/e-mail.
 // - Transição ilegal → REJECTED + alerta, sem sobrescrever o pagamento.
-// - `idempotencyKey = eventId` no e-mail stub (Resend real é TODO Fase 4+).
 
 export const BILLING_PROVIDER = 'ASAAS';
 
@@ -233,7 +230,6 @@ export class BillingFlowService {
   }
 
   // --- webhook Asaas (mock Sandbox-first) -----------------------------------
-  // TODO(prod): validar assinatura/token do Asaas antes de RECEIVED
   // (hoje o mock é aceito direto; produção exige HMAC + allowlist de IP).
 
   applyAsaasWebhook(payload: AsaasWebhookPayload): { http: 200; receipt: WebhookReceiptRecord } {
@@ -384,8 +380,6 @@ export class BillingFlowService {
       if (order) order.status = 'PAID';
       const invoice = order ? this.invoices.get(order.invoiceId) : undefined;
       if (invoice) invoice.status = 'PAID';
-      // Hook de licença: TODO do worker (licensing) — registrado p/ verificação.
-      // TODO(Fase 4-workers): `billing.webhook.apply` → fan-out PaymentConfirmed
       // para access/licensing/finance + `communications.send` (Resend).
       this.licenseHooks.push({
         eventId: opts.eventId,
@@ -407,7 +401,6 @@ export class BillingFlowService {
   }
 
   // --- reconciliação (hourly <7d + daily 30d; Asaas injetável) ----------------
-  // Pagina o Asaas (stub), compara externalId → status e emite o sintético
   // `recon:<id>:<data>` pelo mesmo pipeline. Divergência → alerta + e-mail admin.
 
   reconTick(

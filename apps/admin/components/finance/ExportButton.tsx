@@ -6,6 +6,7 @@ import { useCan } from "@/lib/auth/permissions";
 import { exportFinanceCsv } from "@/lib/finance";
 import { useToast } from "@/lib/toast";
 import { Button } from "@/components/ui/Button";
+import { Checkbox } from "@/components/ui/Choice";
 import type { FinanceExportScope } from "@/lib/types";
 
 const SCOPE_LABEL: Record<FinanceExportScope, string> = {
@@ -95,17 +96,13 @@ export function ExportButton({ scope }: { scope: FinanceExportScope }) {
       role="group"
       aria-label={`Confirmar exportação de ${SCOPE_LABEL[scope]}`}
     >
-      <label htmlFor={checkboxId} className="inline-flex gap-2 items-center text-callout text-text2">
-        <input
-          id={checkboxId}
-          type="checkbox"
-          checked={acknowledged}
-          onChange={(e) => setAcknowledged(e.target.checked)}
-          className="w-5 h-5 shrink-0"
-          style={{ accentColor: "var(--accent)" }}
-        />
-        Confirmo a exportação (auditada como finance.export)
-      </label>
+      <Checkbox
+        id={checkboxId}
+        checked={acknowledged}
+        onChange={setAcknowledged}
+        label="Confirmo a exportação (auditada como finance.export)"
+        className="text-callout text-text2"
+      />
       <Button
         type="button"
         variant="primary"

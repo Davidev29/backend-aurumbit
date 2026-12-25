@@ -1,4 +1,3 @@
-// Defesa CSRF p/ fluxos que aceitam cookie httpOnly (Fase 6).
 //
 // Postura: a API é Bearer-first; o único fluxo que lê cookie é o refresh
 // (`ab_refresh`, SameSite=Lax). Lax já bloqueia envio do cookie em POST

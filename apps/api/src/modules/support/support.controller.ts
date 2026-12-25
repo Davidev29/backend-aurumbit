@@ -28,7 +28,6 @@ import type { ChatSender } from './support.types';
 //   (staff via Bearer verificado aqui OU guestToken). O `JwtAuthGuard` global
 //   pula rotas `@Public()` sem preencher `request.user` — por isso o Bearer
 //   staff é verificado manualmente (`isStaffRequest`); confiar só em
-//   `request.user` aqui quebraria todo o lado admin (sempre FORBIDDEN).
 //   Assim o widget da landpage funciona sem login e o admin continua
 //   protegido por sessão.
 
@@ -196,7 +195,6 @@ export class SupportController {
   ) {
     // Arquivamento (lixeira): só admin/manager. Operadores de suporte
     // (`STAFF_SUPPORT`) arquivam; financeiro e demais, não. Sem roles no
-    // token (stub/dev), mantém o comportamento staff-atual.
     if (body.archived !== undefined) {
       const roles = user?.roles ?? [];
       const canArchive =

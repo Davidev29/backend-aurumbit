@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthHeaders } from "@/lib/api/upstream";
 import { resolveCustomerNames, type NestInvoiceRow, type NestSubscriptionRow } from "@/lib/billing/map";
-import { mockBillingCsv } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 const SCOPES = ["invoices", "subscriptions", "audit"] as const;
@@ -21,7 +20,7 @@ function line(cells: unknown[]): string {
 /**
  * BFF `GET /api/billing/export?scope=` (exige `billing.manage` na UI).
  * Real: compõe o CSV a partir das listas reais (sem endpoint dedicado no
- * Nest). Stub `;`-separado sem `API_INTERNAL_URL`.
+ * Nest). Sem `API_INTERNAL_URL`: 502.
  */
 export async function GET(req: NextRequest) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -124,14 +123,10 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // TODO(backend pronto Fase 6): gerar no Nest (filtros aplicados + audit `billing.export`).
-  return new NextResponse(mockBillingCsv(scope as "invoices" | "subscriptions" | "audit"), {
-    status: 200,
-    headers: {
-      "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="billing-${scope}.csv"`,
-    },
-  });
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }
 
 function csvFile(filename: string, csv: string): NextResponse {

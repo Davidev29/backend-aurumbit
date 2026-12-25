@@ -12,7 +12,6 @@ import { FinanceReadGuard } from '../src/modules/finance/finance-read.guard';
 // PaymentConfirmed (fan-out billing → finance) → Receivable RECEBIDO +
 // Transaction INCOME (único mutador de saldo) + saldo; replay = duplicate sem
 // duplicar; baixas manuais mark-received/mark-paid idempotentes; projeções
-// hit (200) / miss (202 COMPUTING); leitura sem `finance.read` → 403 (stub
 // PROJECT.md §3); concessões `finance.read` auditadas sem PII (LGPD.md).
 describe('Finance flow (e2e)', () => {
   let app: INestApplication;

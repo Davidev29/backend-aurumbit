@@ -4,10 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { mintOfflineToken } from './offline-jwt';
 
-// Emissão do offline JWT (Fase 3, PROJECT.md §1).
 // Exige online + device `active` (não bloqueado, sem clone). off_exp =
 // min(iat + 7d, expires + 7d); renovação em grace mantém continuidade.
-// Assinatura: stub HS256 local — TODO(KMS): ES256 com `kid` (ver libs/offline-token).
 
 export class OfflineTokenError extends Error {
   readonly code: string;
@@ -79,7 +77,6 @@ export class OfflineTokenService {
     }
 
     const ctr = ((dev.last_ctr as number | null) ?? 0) + 1;
-    // Snapshot Fase 8: [{code, channel}] | string[] (legado) | {codes} (legado).
     const rawFeatures = lic.features as unknown;
     let features: string[] = [];
     let channels: Array<'WEB' | 'DESKTOP' | 'BOTH'> = ['BOTH'];

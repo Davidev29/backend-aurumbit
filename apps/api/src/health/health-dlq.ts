@@ -1,4 +1,3 @@
-// Profundidade DLQ no readiness (Fase 6, puro/testável).
 // Decisão: DLQ NUNCA derruba o readiness sozinha (warn, não 503).
 // Racional: DLQ pressionada é sintoma operacional (consumidor lento/poison),
 // não indisponibilidade do processo — derrubar readiness removeria o pod

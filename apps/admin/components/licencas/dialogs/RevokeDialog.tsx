@@ -4,6 +4,7 @@ import { useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { Checkbox } from "@/components/ui/Choice";
 import { Field } from "@/components/ui/Field";
 import { RequirePerm } from "@/lib/auth/permissions";
 import { revokeLicense } from "@/lib/licenses";
@@ -70,19 +71,12 @@ export function RevokeDialog({
             />
           </Field>
           <div className="mb-4">
-            <label
-              htmlFor="revoke-confirm"
-              className="flex items-center gap-2 min-h-[44px] cursor-pointer text-body text-text1"
-            >
-              <input
-                id="revoke-confirm"
-                type="checkbox"
-                className="h-5 w-5 accent-accent"
-                checked={confirmed}
-                onChange={(e) => setConfirmed(e.target.checked)}
-              />
-              Confirmo a revogação e entendo que sessões caem no próximo online
-            </label>
+            <Checkbox
+              id="revoke-confirm"
+              checked={confirmed}
+              onChange={setConfirmed}
+              label="Confirmo a revogação e entendo que sessões caem no próximo online"
+            />
           </div>
           {error && (
             <p className="flex items-center gap-2 text-callout text-danger" role="alert">

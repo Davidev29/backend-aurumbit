@@ -1,4 +1,3 @@
-// Métricas finance.* (Fase 5, PROJECT.md §3 + REQUIREMENTS §3).
 // In-memory por instância (hermético p/ e2e/unit). Produção: espelhar no
 // Prometheus via libs/observability (mesmo padrão de `billing-metrics.ts`).
 

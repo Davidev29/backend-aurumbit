@@ -1,4 +1,3 @@
-// Testes da reconciliação (Fase 4, PROJECT.md §5).
 // Transições puras + runOnce contra SQLite real (Prisma); sem rede/Asaas.
 
 import type { Prisma } from '@prisma/client';

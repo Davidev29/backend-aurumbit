@@ -1,8 +1,6 @@
 import helmet from 'helmet';
 
-// Endurecimento HTTP da API (Fase 6). Módulo leve e sem imports Nest —
 // importável em testes unitários sem bootar o AppModule (fail-fast de env).
-// TODO(T5): mover CORS/pino para libs/observability (ver main.ts).
 
 export function securityHelmetOptions(): Parameters<typeof helmet>[0] {
   // API JSON sem conteúdo renderizado: CSP restritiva (nada executável),

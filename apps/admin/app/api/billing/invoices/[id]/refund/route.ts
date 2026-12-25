@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthJsonHeaders } from "@/lib/api/upstream";
 import type { NestPaymentRow } from "@/lib/billing/map";
-import { mockInvoiceById } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
@@ -10,7 +9,7 @@ const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
  * BFF `POST /api/billing/invoices/:id/refund` → Nest
  * `POST /v1/billing/payments/:paymentId/refund` (o refund é por pagamento,
  * não por fatura). Resolve o CONFIRMED mais recente; sem ele → 422 (mesma
- * regra do stub: "só faturas pagas"). Exige `billing.manage` + motivo ≥ 10 +
+ * regra do backend: "só faturas pagas"). Exige `billing.manage` + motivo ≥ 10 +
  * confirmação. `Idempotency-Key` repassado (PROJECT §5).
  */
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
@@ -68,26 +67,10 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     }
   }
 
-  const invoice = mockInvoiceById(params.id);
-  if (!invoice) {
-    return NextResponse.json({ code: "NOT_FOUND", message: "Fatura não encontrada." }, { status: 404 });
-  }
-  if (invoice.status !== "PAID") {
-    return NextResponse.json(
-      { code: "INVALID_TRANSITION", message: "Só faturas pagas podem ser estornadas." },
-      { status: 422 },
-    );
-  }
-  if (typeof body.motivo !== "string" || body.motivo.trim().length < 10 || body.confirmacao !== true) {
-    return NextResponse.json(
-      { code: "BAD_REQUEST", message: "Motivo (mín. 10) e confirmação são obrigatórios." },
-      { status: 400 },
-    );
-  }
-  const auditId = newKey();
-  const res = NextResponse.json({ refundId: `ref-stub-${params.id}`, auditId, status: "REFUNDED" });
-  res.headers.set("X-Aurum-Audit", auditId);
-  return res;
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }
 
 function newKey(): string {

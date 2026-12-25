@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Field, Input, Textarea } from "@/components/ui/Field";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { RequirePerm } from "@/lib/auth/permissions";
 import { useToast } from "@/lib/toast";
 import { formatBRL } from "@/lib/format";
@@ -172,12 +173,11 @@ export function ChangePriceDialog({
               hint="A partir de hoje — contratos fechados mantêm o preço congelado."
               error={touched && dateInvalid ? "A vigência não pode ser anterior a hoje." : null}
             >
-              <Input
+              <DatePicker
                 id="price-effective-from"
-                type="date"
                 min={today}
                 value={effectiveFrom}
-                onChange={(e) => setEffectiveFrom(e.target.value)}
+                onChange={setEffectiveFrom}
                 onBlur={() => setTouched(true)}
                 disabled={pending}
                 aria-invalid={touched && dateInvalid}

@@ -1,4 +1,3 @@
-// Transições/guards do sync billing→finance (Fase 5, PROJECT.md §5).
 // Puro (sem I/O): normalização de tópicos, guarda fora-de-ordem e
 // classificação parcial/total de reembolso. O `FinanceSyncService`
 // aplica; aqui só decisão testável sem PG.

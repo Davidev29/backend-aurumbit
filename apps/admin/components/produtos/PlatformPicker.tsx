@@ -199,15 +199,28 @@ export function DeliveryModeRadio({
               on ? "border-accent bg-accentsoft" : "border-line2 bg-bg2 hover:border-line3",
             )}
           >
-            <input
-              type="radio"
-              name={name}
-              value={opt.value}
-              checked={on}
-              disabled={disabled}
-              onChange={() => onChange(opt.value)}
-              className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
-            />
+              <span className="relative mt-0.5 inline-flex h-4 w-4 shrink-0">
+                <input
+                  type="radio"
+                  name={name}
+                  value={opt.value}
+                  checked={on}
+                  disabled={disabled}
+                  onChange={() => onChange(opt.value)}
+                  className="peer absolute inset-0 z-10 m-0 h-4 w-4 cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none flex h-4 w-4 items-center justify-center rounded-full border border-line3 bg-bg2 peer-checked:border-accent peer-focus-visible:shadow-[0_0_0_2px_var(--bg-1),0_0_0_4px_var(--ring)]"
+                >
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full bg-accent transition-transform duration-100",
+                      on ? "scale-100" : "scale-0",
+                    )}
+                  />
+                </span>
+              </span>
             <span className="min-w-0">
               <span className="block text-callout font-semibold text-text1">{opt.label}</span>
               <span className="block text-[11px] leading-4 text-text2">{opt.hint}</span>

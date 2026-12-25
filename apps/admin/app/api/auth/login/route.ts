@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { MOCK_ME_ADMIN, MOCK_ME_MANAGER } from "@/lib/mocks";
+import { isStaffEmail, staffMe } from "@/lib/auth/staff";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 const SESSION_COOKIE = "aurum_session";
@@ -19,64 +19,80 @@ function cookieOpts(maxAge?: number) {
 
 /**
  * BFF `POST /api/auth/login` — proxy p/ Nest `POST /v1/auth/login`.
- * Sessão em cookies httpOnly (nunca expõe token ao JS).
  *
- * TODO(backend pronto): remover ramo mock (sem `API_INTERNAL_URL`) e exigir
- * resposta real do Nest com `Set-Cookie` próprio + claims assinadas.
+ * Sessão em cookies httpOnly (nunca expõe token ao JS) e identidade REAL do
+ * operador (`GET /v1/auth/me`). Contas que não são staff (`ADMIN_STAFF_EMAILS`)
+ * são recusadas com 403 antes de qualquer cookie ser gravado.
  */
 export async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => ({}))) as { email?: string; password?: string };
-  const email = typeof body.email === "string" ? body.email : "";
 
-  if (API_INTERNAL_URL) {
-    // Real: usa o `mfaRequired` DO UPSTREAM (o mock local sempre diria true).
-    // Sessão real = access JWT em `aurum_session` (15min) + refresh em
-    // `ab_refresh` (30d, path `/api/auth`); claims seguem espelho legível
-    // (TODO A4: `GET /v1/auth/me` + identidade real).
-    const upstream = await fetch(`${API_INTERNAL_URL}/v1/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const data = (await upstream.json().catch(() => ({}))) as {
-      mfaRequired?: boolean;
-      mfaTicket?: string;
-      accessToken?: string;
-      refreshToken?: string;
-      expiresIn?: number;
-    };
-    if (!upstream.ok) {
-      return NextResponse.json(data, { status: upstream.status });
-    }
-    if (data.mfaRequired === true) {
-      return NextResponse.json({ ok: false, mfaRequired: true, mfaTicket: data.mfaTicket });
-    }
-    if (typeof data.accessToken !== "string" || !data.accessToken) {
-      return NextResponse.json(
-        { code: "UPSTREAM_UNAVAILABLE", message: "Login sem token — tente novamente." },
-        { status: 502 },
-      );
-    }
-    const me = { ...MOCK_ME_ADMIN, email: email || MOCK_ME_ADMIN.email, mfaRequired: false };
-    const res = NextResponse.json({ ok: true, mfaRequired: false, me });
-    res.cookies.set(SESSION_COOKIE, data.accessToken, cookieOpts(15 * 60));
-    if (typeof data.refreshToken === "string" && data.refreshToken) {
-      res.cookies.set(REFRESH_COOKIE, data.refreshToken, { ...cookieOpts(30 * 24 * 3600), path: "/api/auth" });
-    }
-    res.cookies.set(CLAIMS_COOKIE, JSON.stringify(me.permissions), { ...cookieOpts(), httpOnly: false });
-    return res;
-  } else if (!email || !body.password) {
+  if (!API_INTERNAL_URL) {
     return NextResponse.json(
-      { code: "BAD_REQUEST", message: "Informe e-mail e senha." },
-      { status: 400 },
+      { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+      { status: 502 },
+    );
+  }
+  if (!body.email || !body.password) {
+    return NextResponse.json({ code: "BAD_REQUEST", message: "Informe e-mail e senha." }, { status: 400 });
+  }
+
+  const upstream = await fetch(`${API_INTERNAL_URL}/v1/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = (await upstream.json().catch(() => ({}))) as {
+    mfaRequired?: boolean;
+    mfaTicket?: string;
+    accessToken?: string;
+    refreshToken?: string;
+    expiresIn?: number;
+    message?: string;
+  };
+  if (!upstream.ok) {
+    return NextResponse.json(data, { status: upstream.status });
+  }
+  if (data.mfaRequired === true) {
+    return NextResponse.json({ ok: false, mfaRequired: true, mfaTicket: data.mfaTicket });
+  }
+  if (typeof data.accessToken !== "string" || !data.accessToken) {
+    return NextResponse.json(
+      { code: "UPSTREAM_UNAVAILABLE", message: "Login sem token — tente novamente." },
+      { status: 502 },
     );
   }
 
-  // Stub (sem `API_INTERNAL_URL`): manager@aurum.test simula usuário SEM
-  // `finance.read` (PROJECT §3). Modo real retorna mais acima.
-  const me = email === "manager@aurum.test" ? MOCK_ME_MANAGER : MOCK_ME_ADMIN;
-  const res = NextResponse.json({ ok: true, mfaRequired: me.mfaRequired, me });
-  res.cookies.set(SESSION_COOKIE, `stub-session-${me.id}`, cookieOpts());
+  // Identidade real do operador (o token recém-emitido é a credencial).
+  const meUpstream = await fetch(`${API_INTERNAL_URL}/v1/auth/me`, {
+    headers: { Authorization: `Bearer ${data.accessToken}` },
+  });
+  const who = (await meUpstream.json().catch(() => ({}))) as {
+    identityId?: string;
+    email?: string;
+    mfaEnabled?: boolean;
+  };
+  if (!meUpstream.ok) {
+    return NextResponse.json(who, { status: meUpstream.status });
+  }
+  const email = typeof who.email === "string" && who.email ? who.email : String(body.email);
+  if (!isStaffEmail(email)) {
+    return NextResponse.json(
+      { code: "STAFF_REQUIRED", message: "Esta conta não tem acesso ao terminal administrativo." },
+      { status: 403 },
+    );
+  }
+
+  const me = staffMe({
+    id: typeof who.identityId === "string" ? who.identityId : "",
+    email,
+    mfaEnabled: who.mfaEnabled === true,
+  });
+  const res = NextResponse.json({ ok: true, mfaRequired: false, me });
+  res.cookies.set(SESSION_COOKIE, data.accessToken, cookieOpts(15 * 60));
+  if (typeof data.refreshToken === "string" && data.refreshToken) {
+    res.cookies.set(REFRESH_COOKIE, data.refreshToken, { ...cookieOpts(30 * 24 * 3600), path: "/api/auth" });
+  }
   res.cookies.set(CLAIMS_COOKIE, JSON.stringify(me.permissions), { ...cookieOpts(), httpOnly: false });
   return res;
 }

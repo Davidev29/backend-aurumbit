@@ -1,4 +1,3 @@
-// Consumidor billing.webhook.apply (Fase 4, PROJECT.md §5).
 // - `jobId = eventId` na produção (ver billingJobOptions).
 // - Envelope inválido → DLQ direto (poison; retry não ajuda).
 // - Falha transitória → relança p/ retry exponencial; esgotados os attempts

@@ -34,6 +34,5 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Stub dev-only (sem upstream, nunca em prod): sem outbox, nada a reenviar.
   return NextResponse.json({ ok: true, stub: true });
 }

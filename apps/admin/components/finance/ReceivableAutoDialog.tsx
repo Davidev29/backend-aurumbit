@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Field, Input, Select, Textarea } from "@/components/ui/Field";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { RequirePerm } from "@/lib/auth/permissions";
 import { createReceivableAuto, type CreateAutoReceivableResult } from "@/lib/finance";
 import { useToast } from "@/lib/toast";
@@ -147,7 +148,7 @@ export function ReceivableAutoDialog({ onClose, onDone }: { onClose: () => void;
                 />
               </Field>
               <Field label="Vencimento" htmlFor="auto-due">
-                <Input id="auto-due" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+                <DatePicker id="auto-due" value={dueDate} onChange={setDueDate} />
               </Field>
               <Field label="Tipo" htmlFor="auto-type">
                 <Select id="auto-type" value={billingType} onChange={(e) => setBillingType(e.target.value as typeof billingType)}>

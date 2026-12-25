@@ -1,4 +1,3 @@
-// Relay Outbox → fila durável (Fase 4): resiliência POR LINHA + invariantes do claim.
 // Sem banco: `RelayOutboxStore`/`RelayQueue` são fakes injetados (o runtime usa
 // `prismaOutboxStore` + a fila SQLite).
 import {
@@ -75,7 +74,6 @@ describe('relayOutboxBatch (resiliência por linha)', () => {
       occurredAt: '2026-10-10T00:00:00.000Z',
       payload: { eventId: 'evt-1' },
     });
-    // Fase 6: correlação propagada quando a linha carrega.
     expect(added[1].envelope).toEqual({
       eventId: 'evt-2',
       topic: 'billing.payment.confirmed.v1',

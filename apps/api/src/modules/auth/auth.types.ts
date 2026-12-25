@@ -20,7 +20,6 @@ export const REFRESH_STATUS = {
   EXPIRED: 'EXPIRED',
 } as const;
 
-// Eventos de outbox emitidos pela Fase 2 (sem Asaas/Resend real).
 // PasswordResetRequested existe porque o fluxo forgot (60min hash-only) exige o
 // template `reset-password` (PROJECT §6); sem ele o forgot seria um beco sem saída.
 export const OUTBOX_TYPES = {
@@ -29,7 +28,6 @@ export const OUTBOX_TYPES = {
   PasswordChanged: 'auth.password.changed.v1',
   SessionRevoked: 'auth.session.revoked.v1',
   PasswordResetRequested: 'auth.password.reset_requested.v1',
-  // Fase 6 (LGPD): anonimização do titular. Payload só com identityId opaco (sem PII).
   IdentityAnonymized: 'auth.identity.anonymized.v1',
 } as const;
 

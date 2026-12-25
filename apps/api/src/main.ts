@@ -36,8 +36,6 @@ async function bootstrap(): Promise<void> {
   app.enableCors({ origin: allowlist, credentials: true });
 
   // Prefixo /v1 para negócio; probes/métricas/admin-raiz ficam na raiz
-  // (aceite Fase 1: curl -f http://localhost:3000/health/ready;
-  // Fase 6: /metrics p/ scrape + /admin/queues p/ Bull Board stub).
   // Webhooks de provedores também ficam na raiz (URLs públicas estáveis,
   // registradas nos dashboards — ex. Resend `POST /webhooks/resend`).
   app.setGlobalPrefix('v1', { exclude: ['health/live', 'health/ready', 'metrics', 'admin/queues', 'webhooks/resend'] });
@@ -58,8 +56,9 @@ async function bootstrap(): Promise<void> {
   app.enableShutdownHooks();
 
   const port = Number(process.env.PORT ?? 3000);
-  await app.listen(port);
-  app.get(Logger).log(`API listening on :${port}`);
+  const host = process.env.HOST ?? '127.0.0.1';
+  await app.listen(port, host);
+  app.get(Logger).log(`API listening on ${host}:${port}`);
 }
 
 void bootstrap();

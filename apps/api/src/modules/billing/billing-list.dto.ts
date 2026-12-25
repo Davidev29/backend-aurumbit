@@ -3,7 +3,6 @@ import { IsDateString, IsInt, IsOptional, IsString, Max, MaxLength, Min } from '
 
 // Leituras paginadas do Billing core (aditivo — DTOs de escrita em
 // `./billing.dto.ts` preservados). Fio snake_case via @Expose (padrão
-// Fase 3/4); TS camelCase. Cursor = id opaco (nunca offset); teto 100.
 
 export class ListInvoicesQueryDto {
   @IsOptional()

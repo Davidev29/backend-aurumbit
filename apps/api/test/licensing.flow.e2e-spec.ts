@@ -9,7 +9,6 @@ import { LicensingFlowService } from '../src/modules/licensing/licensing-flow.se
 
 // Fluxo de licenciamento (e2e hermético, sem banco externo):
 // issue → link → allow → renew em grace → revoke deny + token_version.
-// Guarda stub `x-role: admin` (mesmo padrão de `access/admin`).
 describe('Licensing flow (e2e)', () => {
   let app: INestApplication;
   let audit: AuditService;

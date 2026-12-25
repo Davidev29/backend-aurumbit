@@ -25,7 +25,6 @@ import {
   ValidateDeviceDto,
 } from './dto';
 
-// Devices da licença (Fase 3). Rotas autenticadas pela cadeia padrão da plataforma,
 // exceto `validate` (pública — o app instalado no modo chave não tem JWT de usuário;
 // a credencial é o `device_hash` HMAC, imperscrutável sem o segredo do servidor,
 // + rate-limit `devicePoll`); device-key auth dedicada é fase futura.

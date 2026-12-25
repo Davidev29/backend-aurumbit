@@ -17,7 +17,6 @@ import {
 } from './finance.dto';
 import { FinanceAggregate, IllegalTransitionError, assertTransition } from './finance-transitions';
 
-// Fase 9 (ADR-006 §6): categorias/contas sao append-only — só create/list/get
 // (sem endpoint de DELETE). Desativacao é soft via active=false; hard DELETE
 // é bloqueado pelas FKs RESTRICT do schema.
 function isUniqueViolation(e: unknown): boolean {
@@ -110,11 +109,9 @@ const TRANSACTION_SELECT = {
   updatedAt: true,
 } satisfies Prisma.FinanceFinancialTransactionSelect;
 
-// Fase 5 — Finance core sobre Prisma/SQLite (schema único); sem acesso a
 // outros domínios. Toda query é escopada por orgId (WHERE orgId).
 // REGRA DE OURO: `financial_accounts.balanceCents` SÓ é mutado em
 // `markReceived`/`markPaid`, via FinancialTransaction na mesma txn —
-// nenhum outro método contém UPDATE em balanceCents.
 // Baixas são idempotentes: replay do mesmo idempotencyKey (ou de um título
 // já baixado) retorna o existente sem duplicar nem reemitir outbox.
 // Projections compute: OUTRO workstream — aqui só persistência/consulta

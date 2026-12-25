@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthHeaders } from "@/lib/api/upstream";
-import { mockLicenseById } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
@@ -9,7 +8,6 @@ const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
  * BFF `POST /api/licenses/:id/reveal` → Nest `POST /v1/licenses/:id/reveal`.
  * Revelação auditada (PROJECT §2): exige `license.read` + MFA, rate-limit 10/h
  * no backend, gera `AuditEvent license.reveal`. Sem endpoint bulk.
- * TODO(backend pronto): este stub sai — proxy integral abaixo assume.
  */
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -55,16 +53,10 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     );
   }
 
-  const license = mockLicenseById(params.id);
-  if (!license) {
-    return NextResponse.json({ code: "NOT_FOUND", message: "Licença não encontrada." }, { status: 404 });
-  }
-  // Stub: deriva pseudo-plaintext determinística do sufixo (nunca loga a chave).
-  const auditId = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}`;
-  const key = `AURUM-${license.keyPrefix}${license.keyLast4}-STUB-${license.keyLast4}`;
-  const res = NextResponse.json({ key, auditId });
-  res.headers.set("X-Aurum-Audit", auditId);
-  return res;
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }
 
 function forwardIdempotency(req: NextRequest): Record<string, string> {

@@ -70,8 +70,6 @@ export function validateWebhookToken(
   return timingSafeTokenEqual(tokenHeader, expected);
 }
 
-// --- IP allowlist (TODO oficial) ---------------------------------------------
-// TODO(produção): fixar ranges oficiais do Asaas em `ASAAS_IP_ALLOWLIST`
 // (CSV) e negar por default. Hoje: lista vazia = permite com warn
 // (Sandbox; sem bloquear entregas antes dos ranges conhecidos).
 

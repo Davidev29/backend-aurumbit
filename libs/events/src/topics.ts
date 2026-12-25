@@ -7,7 +7,6 @@
  */
 
 export const TOPICS = [
-  // Auth / customers (Fase 2)
   "auth.user.registered.v1",
   "auth.email.verified.v1",
   "auth.session.revoked.v1",
@@ -26,7 +25,6 @@ export const TOPICS = [
   "licensing.device.linked.v1",
   "licensing.device.clone_suspect.v1",
   "licensing.bonus.granted.v1",
-  // Billing / finance (Fase 4-5)
   "billing.payment.confirmed.v1",
   "billing.payment.failed.v1",
   "billing.payment.refunded.v1",
@@ -34,7 +32,6 @@ export const TOPICS = [
   "billing.webhook.received.v1",
   "billing.reconciliation.completed.v1",
   "finance.transaction.posted.v1",
-  // Communications / audit / workers (Fase 4)
   "communications.email.requested.v1",
   "communications.email.delivered.v1",
   "communications.email.failed.v1",

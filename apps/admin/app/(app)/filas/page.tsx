@@ -6,6 +6,7 @@ import { StaleBanner } from "@/components/feedback/StaleBanner";
 import { TimezoneBadge } from "@/components/shell/TimezoneBadge";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { Checkbox } from "@/components/ui/Choice";
 import { Field } from "@/components/ui/Field";
 import { EmptyState, ErrorState, Table, Td, Th } from "@/components/ui/table";
 import { RequirePerm, useCan } from "@/lib/auth/permissions";
@@ -28,7 +29,6 @@ export default function FilasPage() {
   const [nonce, setNonce] = useState(0);
   const [replayTarget, setReplayTarget] = useState<DlqQueueDepth | null>(null);
   // `mode` é forward-compatible: o BFF real expõe `mode:"logical"`
-  // (replay lógico, sem re-enqueue real); o stub ainda não o retorna.
   const [lastReplay, setLastReplay] = useState<{
     queue: string;
     replayed: number;
@@ -245,20 +245,13 @@ function ReplayDialog({
               className="min-h-[44px] w-full rounded-base border border-line2 bg-bg2 px-3 py-2 text-body text-text1 focus-ring"
             />
           </Field>
-          <label
-            htmlFor="dlq-replay-confirm"
-            className="flex min-h-[44px] cursor-pointer items-center gap-2 text-body text-text1"
-          >
-            <input
-              id="dlq-replay-confirm"
-              type="checkbox"
-              checked={confirmed}
-              onChange={(e) => setConfirmed(e.target.checked)}
-              disabled={!canReplay || pending}
-              className="h-5 w-5 shrink-0 accent-[var(--accent)]"
-            />
-            Confirmo o replay e entendo que é auditado
-          </label>
+          <Checkbox
+            id="dlq-replay-confirm"
+            checked={confirmed}
+            onChange={setConfirmed}
+            disabled={!canReplay || pending}
+            label="Confirmo o replay e entendo que é auditado"
+          />
           {error && (
             <p className="mb-0 mt-3 text-callout text-danger" role="alert">
               {error}

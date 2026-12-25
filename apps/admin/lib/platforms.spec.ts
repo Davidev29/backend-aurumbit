@@ -10,7 +10,6 @@ import {
 // Contratos do admin (T5-2 do CORRECTION-PLAN-02). O admin grava
 // `products.platforms` — a prévia da UI PRECISA ser idêntica ao que o backend
 // vai persistir. Estes testes travam: descarte de desconhecido, dedup/ordem
-// canônica e os fallbacks que nunca lançam (id legado no banco).
 describe("normalizePlatformIds (prévia = o que o backend grava)", () => {
   it("descarta id desconhecido em silêncio", () => {
     expect(normalizePlatformIds(["android", "windows"])).toEqual(["windows"]);

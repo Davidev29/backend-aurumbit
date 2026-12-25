@@ -14,6 +14,7 @@ import {
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState, Pager, Table, Td, Th } from "@/components/ui/table";
+import { Select } from "@/components/ui/Field";
 import { SkeletonTable } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/feedback/ErrorState";
 import { GraceBadge } from "@/components/licencas/GraceBadge";
@@ -327,15 +328,15 @@ export function ProductLicensesPanel({
         <label htmlFor="lic-filter-select" className="m-0 text-[11px] font-bold uppercase tracking-wide text-text2">
           Filtro
         </label>
-        <select
+        <Select
           id="lic-filter-select"
           value={filter ?? ""}
           onChange={(e) => {
             setFilter((e.target.value === "" ? null : e.target.value) as LicenseEffectiveStatus | null);
             setOffset(0);
           }}
-          className="min-h-[36px] rounded-base border border-line2 bg-bg2 px-2.5 text-callout font-semibold text-text1 focus-ring"
-          aria-labelledby="lic-filter-label"
+          aria-label="Filtro por estado"
+          className="min-h-[36px] w-auto min-w-[12rem]"
         >
           {FILTERS.map((f) => {
             const n = f.id === null ? items.length : (counts.get(f.id) ?? 0);
@@ -345,7 +346,7 @@ export function ProductLicensesPanel({
               </option>
             );
           })}
-        </select>
+        </Select>
       </div>
       <p className="mt-0 text-[11px] text-text2">
         Contagens sobre as {items.length} {items.length === 1 ? "chave carregada" : "chaves carregadas"}

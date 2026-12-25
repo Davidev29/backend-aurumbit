@@ -4,12 +4,9 @@ import { useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { Field } from "@/components/ui/Field";
+import { Field, Select } from "@/components/ui/Field";
 import { RequirePerm } from "@/lib/auth/permissions";
 import { renewLicense } from "@/lib/licenses";
-
-const SELECT_CLASS =
-  "w-full min-h-[44px] px-3 rounded-base text-body text-text1 bg-bg2 border border-line2 focus-ring";
 
 /**
  * Renovação (PROJECT §1: em graça mantém continuidade —
@@ -55,15 +52,14 @@ export function RenewDialog({
         </p>
         <form onSubmit={handleSubmit}>
           <Field label={`Período (expiração atual: ${expiresAt})`} htmlFor="renew-months">
-            <select
+            <Select
               id="renew-months"
-              className={SELECT_CLASS}
-              value={months}
+              value={String(months)}
               onChange={(e) => setMonths(e.target.value === "1" ? 1 : 12)}
             >
-              <option value={1}>Mensal (1M calendário UTC)</option>
-              <option value={12}>Anual (12M calendário UTC)</option>
-            </select>
+              <option value="1">Mensal (1M calendário UTC)</option>
+              <option value="12">Anual (12M calendário UTC)</option>
+            </Select>
           </Field>
           {error && (
             <p className="flex items-center gap-2 text-callout text-danger" role="alert">

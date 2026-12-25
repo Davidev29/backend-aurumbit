@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
 // Schema fail-fast carregado via ConfigModule (validate). Throw = boot aborta.
-// JWT_* (Fase 2, cadeia common/guards): defaults espelham `.env.example`.
 //
 // Dados: UM arquivo SQLite (`DATABASE_URL_SQLITE`), banco e fila no mesmo
 // arquivo. Não há URLs por domínio nem pooler.
@@ -51,8 +50,9 @@ function isRealSecret(v: unknown): boolean {
 const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    HOST: z.string().min(1).default('127.0.0.1'),
     PORT: z.coerce.number().int().positive().default(3000),
-    CORS_ORIGINS: z.string().default('http://localhost:3001'),
+    CORS_ORIGINS: z.string().default('http://localhost:3001,http://localhost:3002'),
     // Banco SQLite único (a fila usa o mesmo arquivo; ver QUEUE_DRIVER acima).
     DATABASE_URL_SQLITE: z.string().min(1),
     // Galeria da VPS (lida via `process.env` no serviço de imagens).
@@ -63,7 +63,6 @@ const envSchema = z
     LICENSE_MASTER_KEY_PATH: z.string().min(1).optional(),
     LICENSE_MASTER_KEY_PREVIOUS_PATH: z.string().min(1).optional(),
     JWT_SECRET: z.string().min(16, 'JWT_SECRET deve ter ao menos 16 chars').default('test-only-secret-min-16-chars'),
-    // Auth (Fase 2). `AUTH_JWT_SECRET` tem PRECEDÊNCIA sobre `JWT_SECRET` no
     // AuthService e não era validado por nada (fora do schema) — declarado aqui
     // com o mesmo piso de tamanho e com fail-fast de DIVERGÊNCIA no
     // `superRefine` (bloco antes do gate de produção). `MFA_ENC_KEY` é a
@@ -77,9 +76,7 @@ const envSchema = z
     MFA_ENC_KEY_PREVIOUS: z.string().min(1).optional(),
     JWT_ISS: z.string().min(1).default('aurum-bit'),
     JWT_AUD: z.string().min(1).default('aurum-clients'),
-    // Fase 3 (opcionais; fallbacks documentados nos serviços):
     // OFFLINE_TOKEN_SECRET → JWT_SECRET; DEVICE_HMAC_SECRET → JWT_SECRET; IP_HASH_SALT → DEVICE_HMAC_SECRET.
-    // TODO(KMS): segredos no KMS com rotação (device 90d+licença+12m, ip salt 90d).
     OFFLINE_TOKEN_SECRET: z.string().min(16).optional(),
     DEVICE_HMAC_SECRET: z.string().min(16).optional(),
     IP_HASH_SALT: z.string().min(8).optional(),
@@ -128,7 +125,6 @@ const envSchema = z
     // `AUTH_JWT_SECRET` no schema (D2-4) convida o operador a configurá-lo, o
     // fail-fast é aqui: enquanto o `jwt.service.ts` não resolver a mesma
     // precedência, os dois segredos precisam ser IGUAIS (ou o segundo ausente).
-    // Vale em TODO ambiente — a armadilha é a mesma; o `.env` de dev e o
     // `setup-e2e.ts` não definem `AUTH_JWT_SECRET`, então nada muda neles.
     // A comparação usa o valor JÁ resolvido do schema: sem `JWT_SECRET`, o
     // default é exatamente o que o `jwt.service.ts` verifica.
@@ -142,8 +138,6 @@ const envSchema = z
     }
     if (val.NODE_ENV !== 'production') return;
     // D2-3(a): chave dedicada do segredo TOTP é obrigatória em produção. Sem
-    // ela o segredo de todo usuário seria cifrado com o segredo JWT e a
-    // rotação (rotina) do JWT derrubaria o MFA de todos.
     if (!val.MFA_ENC_KEY) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

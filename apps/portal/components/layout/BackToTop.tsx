@@ -9,11 +9,10 @@ import { scrollToTop } from "@/lib/scroll";
 /**
  * Botão flutuante "voltar ao topo".
  *
- * - Aparece suavemente ao rolar **abaixo da 2ª seção** (`#main-content > section`
- *   nº 2 — hoje o Resumo) e some suavemente ao voltar ao início.
- * - Estados controlados por 1 IntersectionObserver na 2ª seção + fallback por
- *   `scrollY` (se a seção não existir). Sem polling, sem throttle manual:
- *   observer + listener passivo com rAF.
+ * - Aparece somente a partir da **3ª seção** da landpage (HowItWorks) e some
+ *   suavemente ao voltar ao início.
+ * - Posicionado ao lado do botão de atendimento (chat), no canto inferior
+ *   direito.
  * - `prefers-reduced-motion`: entrada/saída e rolagem instantâneas.
  */
 export function BackToTop() {
@@ -22,18 +21,19 @@ export function BackToTop() {
 
   useEffect(() => {
     const main = document.querySelector("#main-content");
-    const sections = main ? main.querySelectorAll(":scope > section") : null;
-    // Hero é <div id="hero">; a 1ª <section> é o Resumo e a 2ª é #produtos.
-    // "Abaixo da segunda seção" = passou do Resumo → usa o bottom do Resumo
-    // (sections[0]) como gatilho; se a estrutura mudar, cai no fallback scrollY.
-    const sentinel = sections && sections.length >= 1 ? sections[0] : null;
+    const sections = main ? Array.from(main.querySelectorAll(":scope > section")) : [];
+    // 3ª seção (índice 2). Se a estrutura mudar, cai no fallback por scrollY.
+    const sentinel = sections.length >= 3 ? (sections[2] as HTMLElement) : null;
 
     let raf = 0;
+    const fallbackThreshold = () => window.innerHeight * 2.2;
+
     const onScroll = () => {
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
-        // Fallback: ~1.2 viewport ≈ hero + resumo em telas comuns.
-        setVisible(window.scrollY > window.innerHeight * 1.1);
+        if (!sentinel) {
+          setVisible(window.scrollY > fallbackThreshold());
+        }
       });
     };
 
@@ -46,25 +46,27 @@ export function BackToTop() {
       };
     }
 
-    // Observer: some quando o Resumo está visível (topo), aparece quando ele
-    // sai por cima (usuário desceu além dele).
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) {
-          // Resumo visível → ainda no início: esconde. Mas se o usuário já
-          // desceu muito (ex.: reload no meio da página), mantém visível.
-          setVisible(window.scrollY > window.innerHeight * 1.1);
+          // Chegou na 3ª seção (ou está nela) → mostra.
+          setVisible(true);
+        } else if (entry.boundingClientRect.top < 0) {
+          // Passou da 3ª seção → mantém visível.
+          setVisible(true);
         } else {
-          setVisible(entry.boundingClientRect.top < 0);
+          // Ainda antes da 3ª seção → esconde.
+          setVisible(window.scrollY > fallbackThreshold());
         }
       },
-      { threshold: 0, rootMargin: "-8% 0px 0px 0px" }
+      { threshold: 0, rootMargin: "0px 0px 0px 0px" }
     );
     observer.observe(sentinel);
 
-    // Sync inicial (reload no meio da página) + fallback scroll.
-    onScroll();
+    // Sync inicial (reload no meio da página).
+    setVisible(window.scrollY + window.innerHeight * 0.5 > sentinel.offsetTop);
     window.addEventListener("scroll", onScroll, { passive: true });
+
     return () => {
       observer.disconnect();
       cancelAnimationFrame(raf);
@@ -85,10 +87,9 @@ export function BackToTop() {
           exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.9 }}
           transition={{ duration: reduceMotion ? 0 : 0.25, ease: [0.16, 1, 0.3, 1] }}
           className={cn(
-            "btn-primary fixed bottom-24 right-4 z-[29] flex h-12 w-12 items-center justify-center rounded-full shadow-glow-sm",
+            "btn-primary fixed bottom-5 right-24 z-[44] flex h-12 w-12 items-center justify-center rounded-full shadow-glow-sm",
             "hover:shadow-glow focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-accent/30 active:scale-95",
-            "md:bottom-8 md:right-8",
-            // Acima do StickyCta mobile (bottom-0, altura ~72px + safe-area).
+            "md:bottom-6 md:right-24",
             "mb-[env(safe-area-inset-bottom)] mr-[env(safe-area-inset-right)]"
           )}
         >

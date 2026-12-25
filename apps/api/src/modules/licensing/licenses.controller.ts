@@ -15,7 +15,6 @@ import {
 } from './dto';
 import { LicensingFlowService } from './licensing-flow.service';
 
-// Superfície Fase 3 (arquivo NOVO; `licensing.controller.ts` stub preservado).
 // RBAC real via JWT: role `STAFF_ADMIN` obrigatória; escritas exigem MFA step-up.
 // Chave plaintext trafega SÓ em issue/reveal/rotate (uma vez); resto é máscara.
 @Controller('licenses')

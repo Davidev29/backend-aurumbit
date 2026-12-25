@@ -1,6 +1,5 @@
 import { mintOfflineToken, validateOfflineToken } from './offline-jwt';
 
-// Fase 8 — channel no offline JWT (path PG). Puro, sem I/O.
 
 const SECRET = 'test-only-channel-secret-min-16-chars';
 

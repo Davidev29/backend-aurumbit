@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthHeaders } from "@/lib/api/upstream";
 import { resolveCustomerNames, toInvoiceView, type NestInvoiceRow } from "@/lib/billing/map";
-import { mockInvoicePage } from "@/lib/mocks";
 import type { InvoiceStatus } from "@/lib/types";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
@@ -12,7 +11,7 @@ const STATUSES: InvoiceStatus[] = ["DRAFT", "PENDING", "PAID", "OVERDUE", "REFUN
  * BFF `GET /api/billing/invoices?status=&dueFrom=&dueTo=&cursor=` →
  * Nest `GET /v1/billing/invoices` (cursor pagination `{data, meta}`).
  * Mapeia centavos→reais, nomes de titulares e OVERDUE por vencimento.
- * Stub auditado (`lib/mocks.ts`) sem `API_INTERNAL_URL`.
+ * Sem `API_INTERNAL_URL`: 502 `UPSTREAM_MISSING` (nunca stub).
  */
 export async function GET(req: NextRequest) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -54,7 +53,6 @@ export async function GET(req: NextRequest) {
         meta: data.meta ?? { nextCursor: null, limit: 20 },
       });
     } catch {
-      // DS §11 (anti-mock): falha real NUNCA cai em stub silencioso.
       return NextResponse.json(
         { code: "UPSTREAM_UNAVAILABLE", message: "Backend indisponível. Tente novamente." },
         { status: 502 },
@@ -62,13 +60,8 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const rawStatus = q.get("status");
-  const status = STATUSES.includes(rawStatus as InvoiceStatus) ? (rawStatus as InvoiceStatus) : null;
   return NextResponse.json(
-    mockInvoicePage(
-      { status, dueFrom: q.get("dueFrom"), dueTo: q.get("dueTo") },
-      q.get("cursor"),
-      Number(q.get("limit")) || 20,
-    ),
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
   );
 }

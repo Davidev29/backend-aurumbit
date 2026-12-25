@@ -4,6 +4,7 @@ import { useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Button } from "./Button";
 import { Field, Textarea } from "./Field";
+import { Checkbox } from "./Choice";
 
 /** Motivo mínimo travado (DS §9 / 06 §4): `trim().length >= 10`, auditado. */
 export const MOTIVO_MIN = 10;
@@ -83,20 +84,13 @@ export function DestructiveForm({
         />
       </Field>
       <div className="mb-4">
-        <label
-          htmlFor={cid}
-          className="flex items-center gap-2 min-h-[44px] cursor-pointer text-body text-text1"
-        >
-          <input
-            id={cid}
-            type="checkbox"
-            className="h-5 w-5 shrink-0 accent-accent"
-            checked={confirmed}
-            disabled={pending}
-            onChange={(e) => setConfirmed(e.target.checked)}
-          />
-          {confirmText}
-        </label>
+        <Checkbox
+          id={cid}
+          checked={confirmed}
+          onChange={setConfirmed}
+          disabled={pending}
+          label={confirmText}
+        />
       </div>
       {error && (
         <p

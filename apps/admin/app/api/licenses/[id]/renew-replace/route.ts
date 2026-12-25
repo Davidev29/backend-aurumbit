@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthJsonHeaders } from "@/lib/api/upstream";
-import { mockRenewReplace } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
@@ -12,7 +11,6 @@ const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
  * `{ newLicenseId, revoked: true, auditId }`; histórico preservado no backend.
  * Valida motivo ≥ 10 + confirmação explícita → 422 senão.
  * Falha real → 502 UPSTREAM_UNAVAILABLE, nunca stub silencioso (DS §11).
- * TODO(backend pronto): remover stub — orquestração abaixo assume o Nest real.
  */
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -84,13 +82,15 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     }
   }
 
-  return NextResponse.json(mockRenewReplace(params.id, { motivo: body.motivo, confirmacao: true }));
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }
 
 /**
  * BFF `GET /api/licenses/:id/renew-replace` não existe — histórico em
- * `GET /api/licenses/:id/history` (stub `mockLicenseHistory`; real: trilha
- * do Nest — TODO expor endpoint dedicado).
+ * `GET /api/licenses/:id/history` (trilha do Nest).
  */
 
 function newKey(): string {

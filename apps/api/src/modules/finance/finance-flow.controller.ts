@@ -15,7 +15,6 @@ import {
 import { FinanceFlowService } from './finance-flow.service';
 import { FinanceReadGuard } from './finance-read.guard';
 
-// Superfície Fase 5 (arquivo NOVO; `finance.controller.ts` stub preservado,
 // sem rotas — não reescrito).
 // - Escritas admin exigem role `finance.manage` no JWT + MFA step-up.
 // - Leituras (`balance`, `projections`) exigem `finance.read` escopado

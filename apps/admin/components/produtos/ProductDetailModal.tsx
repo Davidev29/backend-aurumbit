@@ -11,6 +11,7 @@ import {
   CircleX,
   Copy,
   Cpu,
+  Film,
   Info,
   MonitorSmartphone,
   Pencil,
@@ -27,6 +28,7 @@ import { EmptyState } from "@/components/ui/table";
 import { TabPanel, Tabs } from "@/components/ui/Tabs";
 import { ErrorState } from "@/components/feedback/ErrorState";
 import { Field, Input } from "@/components/ui/Field";
+import { Disclosure } from "@/components/ui/Disclosure";
 import { SkeletonTable } from "@/components/ui/skeleton";
 import { ProductLicensesPanel } from "@/components/licencas/ProductLicensesPanel";
 import { PlatformIcons } from "./PlatformPicker";
@@ -598,15 +600,18 @@ function GalleryManager({
   const [notice, setNotice] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const { notify, notifyError } = useToast();
+  const gallery = product.gallery ?? [];
 
   async function handleFiles(files: FileList | null) {
     if (!files || busy) return;
-    const picked = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    const picked = Array.from(files).filter(
+      (f) => f.type.startsWith("image/") || f.type.startsWith("video/"),
+    );
     if (fileRef.current) fileRef.current.value = "";
     if (picked.length === 0) {
-      const msg = "Selecione ao menos uma imagem (image/*, até 5 MB cada).";
+      const msg = "Selecione ao menos uma mídia (imagem até 5 MB ou vídeo até 50 MB).";
       setError(msg);
-      notify("warn", "Nenhuma imagem válida", msg);
+      notify("warn", "Nenhuma mídia válida", msg);
       return;
     }
     setBusy("upload");
@@ -614,10 +619,12 @@ function GalleryManager({
     setNotice(null);
     let done = 0;
     for (const file of picked) {
-      if (file.size > 5 * 1024 * 1024) {
-        const msg = `"${file.name}" excede 5 MB e foi ignorada.`;
+      const isVideo = file.type.startsWith("video/");
+      const max = isVideo ? 50 * 1024 * 1024 : 5 * 1024 * 1024;
+      if (file.size > max) {
+        const msg = `"${file.name}" excede ${isVideo ? "50 MB" : "5 MB"} e foi ignorada.`;
         setError(msg);
-        notify("warn", "Imagem ignorada", msg);
+        notify("warn", "Mídia ignorada", msg);
         continue;
       }
       try {
@@ -629,7 +636,7 @@ function GalleryManager({
     }
     setBusy(null);
     if (done > 0) {
-      setNotice(`${done} ${done === 1 ? "imagem enviada" : "imagens enviadas"} p/ a VPS.`);
+      setNotice(`${done} ${done === 1 ? "mídia enviada" : "mídias enviadas"} p/ a VPS.`);
       onChanged();
     }
   }
@@ -653,9 +660,9 @@ function GalleryManager({
     <div>
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
         <p className="m-0 text-callout text-text2" role="status">
-          {product.gallery.length === 0
-            ? "Sem imagens — alimenta carrosséis externos via API."
-            : `${product.gallery.length} ${product.gallery.length === 1 ? "imagem" : "imagens"} · via API.`}
+          {gallery.length === 0
+            ? "Sem mídias — alimenta carrosséis externos via API."
+            : `${gallery.length} ${gallery.length === 1 ? "mídia" : "mídias"} · via API.`}
         </p>
         {canManage && (
           <span className="ml-auto inline-flex">
@@ -670,7 +677,7 @@ function GalleryManager({
               ref={fileRef}
               id={`galeria-${product.code}`}
               type="file"
-              accept="image/*"
+              accept="image/*,video/*"
               multiple
               className="sr-only"
               disabled={busy !== null}
@@ -691,13 +698,18 @@ function GalleryManager({
           {error}
         </p>
       )}
-      {product.gallery.length > 0 && (
+      {gallery.length > 0 && (
         <ul className="m-0 grid grid-cols-4 gap-1.5 p-0 list-none">
-          {product.gallery.map((g) => (
+          {gallery.map((g) => (
             <li key={g.id} className="overflow-hidden rounded-base border border-line1 bg-bg2">
-              {g.previewUrl ? (
+              {g.previewUrl && !g.mime?.startsWith("video/") ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={g.previewUrl} alt={g.name} className="h-14 w-full object-cover" loading="lazy" />
+              ) : g.mime?.startsWith("video/") ? (
+                <span className="flex h-14 flex-col items-center justify-center gap-0.5 px-1 text-center text-[11px] text-text2">
+                  <Film size={16} strokeWidth={1.75} aria-hidden="true" />
+                  Vídeo
+                </span>
               ) : (
                 <span className="flex h-14 items-center justify-center px-1 text-center text-callout text-text2">
                   {g.name}
@@ -1108,7 +1120,8 @@ export function ProductDetailModal({
   }
 
   const archived = product.status === "ARCHIVED";
-  const planRows = product.plans as PlanRow[];
+  const planRows = (product.plans ?? []) as PlanRow[];
+  const gallery = product.gallery ?? [];
   const vigentes = planRows.filter((p) => !isSubstituted(p));
   const historico = planRows.filter((p) => isSubstituted(p) || p.validTo);
   const from = minPrice(planRows);
@@ -1119,7 +1132,7 @@ export function ProductDetailModal({
     { id: "plans", label: planRows.length > 0 ? `Planos (${vigentes.length})` : "Planos" },
     { id: "licenses", label: "Licenças" },
     { id: "history", label: history.length > 0 ? `Histórico (${history.length})` : "Histórico" },
-    { id: "gallery", label: product.gallery.length > 0 ? `Galeria (${product.gallery.length})` : "Galeria" },
+    { id: "gallery", label: gallery.length > 0 ? `Galeria (${gallery.length})` : "Galeria" },
     { id: "promo", label: "Promo" },
   ];
 
@@ -1285,14 +1298,15 @@ export function ProductDetailModal({
                 <PlanRows plans={vigentes} canManage={canManage} archived={archived} onChangePrice={setChangePricePlan} />
               )}
               {historico.length > 0 && (
-                <details className="mt-1.5 rounded-base border border-line1 bg-bg1 px-2.5 py-1.5">
-                  <summary className="cursor-pointer text-callout font-semibold text-text1 focus-ring">
-                    Histórico de preços ({historico.length})
-                  </summary>
-                  <div className="mt-1.5">
+                <Disclosure
+                  className="mt-1.5 rounded-base border border-line1 bg-bg1 px-2.5 py-1.5"
+                  summaryClassName="text-callout"
+                  summary={`Histórico de preços (${historico.length})`}
+                >
+                  <div className="mt-1.5 pb-1">
                     <PriceHistoryRows plans={historico} />
                   </div>
-                </details>
+                </Disclosure>
               )}
             </>
           )}

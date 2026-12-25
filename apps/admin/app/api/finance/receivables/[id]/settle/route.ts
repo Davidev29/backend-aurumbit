@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { apiUrlFor, requireOrgId, upstreamAuthHeaders, upstreamRequiredOr502 } from "@/lib/api/upstream";
+import { apiUrlFor, orgIdFrom, requireOrgId, upstreamAuthHeaders, upstreamRequiredOr502 } from "@/lib/api/upstream";
 
 const API_INTERNAL_URL = apiUrlFor("finance");
 
@@ -18,7 +18,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     accountId?: string;
   };
   const key = req.headers.get("Idempotency-Key") ?? req.headers.get("idempotency-key") ?? newKey();
-  const orgId = req.headers.get("x-org-id") ?? "";
+  const orgId = orgIdFrom(req);
 
   // financeiro é org-scoped: x-org-id obrigatório.
   const orgErr = requireOrgId(orgId);
@@ -45,7 +45,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const upstream = await fetch(`${API_INTERNAL_URL}/v1/finance/receivables/${encodeURIComponent(params.id)}/mark-received`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ accountId: body.accountId, receivedAt: new Date().toISOString(), provider: "MANUAL" }),
+      body: JSON.stringify({ account_id: body.accountId, received_at: new Date().toISOString(), provider: "MANUAL" }),
     });
     const data = (await upstream.json().catch(() => ({}))) as { receivable?: { id: string; status: string }; transaction?: { id: string } };
     if (!upstream.ok) return NextResponse.json(data, { status: upstream.status });

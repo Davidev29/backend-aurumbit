@@ -1,7 +1,6 @@
 import { AuditService } from './audit.service';
 import { sanitizeAuditMetadata } from './audit-record';
 
-// Fase 6 — Segurança final.
 // - Trilha append-only: o serviço expõe SÓ emit/list/listByEntity
 //   (sem update/delete); o schema `prisma/audit` documenta a proibição.
 // - Sem PII: metadata passa por allowlist estrita (keyMasked/device_hash +

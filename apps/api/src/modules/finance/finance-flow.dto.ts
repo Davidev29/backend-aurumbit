@@ -1,8 +1,6 @@
 import { Expose } from 'class-transformer';
 import { IsInt, IsOptional, IsString, MaxLength, Min, MinLength } from 'class-validator';
 
-// DTOs do fluxo financeiro canônico (Fase 5, arquivo NOVO; `finance.controller.ts`
-// stub preservado). TS camelCase, fio snake_case via @Expose onde aplicável.
 
 export class IngestPaymentConfirmedDto {
   @IsString()

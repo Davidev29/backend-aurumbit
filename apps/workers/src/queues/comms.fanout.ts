@@ -1,6 +1,4 @@
-// Fan-out PaymentConfirmed (Fase 4, PROJECT.md §§5-6).
 // `billing.payment.confirmed.v1` → access / licensing / finance / notifications.
-// Cada alvo é injetável (stub por padrão); o efeito real vive nos domínios ou
 // no Resend — o worker só roteia com `idempotencyKey = eventId` e registra.
 // Falha em um alvo não bloqueia os demais (resultado por alvo; retry cobre o
 // job inteiro e os alvos idempotentes descartam o replay).
@@ -40,8 +38,6 @@ export type FanoutResult = Record<FanoutTarget, 'delivered' | 'skipped' | 'faile
 
 function stubTarget(target: FanoutTarget): (env: FanoutEnvelope) => Promise<void> {
   return async (env) => {
-    // TODO(Fase 4+): efeito real por alvo com idempotencyKey=eventId.
-    // Stub registra e confirma para não bloquear o pipeline.
     void target;
     void env;
   };

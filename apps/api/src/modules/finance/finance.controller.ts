@@ -28,11 +28,9 @@ import {
 import { FinanceReadGuard } from './finance-read.guard';
 import { FinanceService } from './finance.service';
 
-// Finance core (Fase 5, PROJECT.md §3): /v1/finance, sempre escopado por
 // organização (`x-org-id`).
 // - Leitura (GETs): `finance.read` explícito (FinanceReadGuard).
 // - Escrita (POSTs, baixas): `finance.manage` via `@Roles('finance.manage')`
-//   (JWT, RolesGuard) + `@RequireMfa()` (MfaGuard, step-up). Admin stub
 //   `x-role` removido; identidade e permissões vêm do JWT.
 // - `@CustomerScope()` engaja a cadeia real (membership) quando houver
 //   JWT; sem usuário, o guard pula (passthrough).

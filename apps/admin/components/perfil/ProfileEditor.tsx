@@ -16,7 +16,8 @@ import {
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dialog, DestructiveConfirm } from "@/components/ui/Dialog";
-import { Field, Input, Select, Textarea } from "@/components/ui/Field";
+import { Field, FileInput, Input, Select, Textarea } from "@/components/ui/Field";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { TabPanel, Tabs } from "@/components/ui/Tabs";
 import { useMe } from "@/lib/auth/permissions";
 import { apiPost } from "@/lib/api/client";
@@ -224,7 +225,7 @@ function PersonalForm({ onSaved }: { onSaved: (msg: string) => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.updatedAt]);
 
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
+  const set = (k: keyof typeof form) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
 
   async function onSubmit(e: React.FormEvent) {
@@ -240,7 +241,6 @@ function PersonalForm({ onSaved }: { onSaved: (msg: string) => void }) {
     if (Object.keys(errs).length > 0) return;
     setSaving(true);
     try {
-      // Best-effort p/ o futuro Nest (stub ecoa); fonte de verdade local segue no store.
       await apiPost("/api/profile", {
         nomeExibicao: form.nomeExibicao.trim(),
         email: form.email.trim(),
@@ -280,7 +280,7 @@ function PersonalForm({ onSaved }: { onSaved: (msg: string) => void }) {
           <Input id="perfil-email" type="email" value={form.email} onChange={set("email")} autoComplete="email" required aria-invalid={!!errors.email} aria-describedby={errors.email ? "perfil-email-error" : undefined} />
         </Field>
         <Field label="Data de nascimento" htmlFor="perfil-nasc" error={errors.dataNascimento}>
-          <Input id="perfil-nasc" type="date" value={form.dataNascimento ?? ""} onChange={set("dataNascimento")} autoComplete="bday" aria-invalid={!!errors.dataNascimento} aria-describedby={errors.dataNascimento ? "perfil-nasc-error" : undefined} />
+          <DatePicker id="perfil-nasc" value={form.dataNascimento ?? ""} onChange={(iso) => setForm((f) => ({ ...f, dataNascimento: iso }))} aria-invalid={!!errors.dataNascimento} aria-describedby={errors.dataNascimento ? "perfil-nasc-error" : undefined} />
         </Field>
         <Field label="Telefone" htmlFor="perfil-tel" error={errors.telefone} hint="Fixo com DDD.">
           <Input id="perfil-tel" value={form.telefone} onChange={set("telefone")} inputMode="tel" autoComplete="tel" placeholder="(11) 3000-0000" aria-invalid={!!errors.telefone} aria-describedby={errors.telefone ? "perfil-tel-error" : undefined} />
@@ -329,7 +329,7 @@ function AddressForm({ onSaved }: { onSaved: (msg: string) => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.updatedAt]);
 
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+  const set = (k: keyof typeof form) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
 
   function onSubmit(e: React.FormEvent) {
@@ -545,9 +545,7 @@ function DocumentDialog({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
 
-  function onFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0];
-    e.target.value = "";
+  function onFile(f: File | null) {
     if (!f) return;
     if (f.size > 5 * 1024 * 1024) {
       setErrors((er) => ({ ...er, anexo: "Anexo até 5 MB." }));
@@ -558,7 +556,6 @@ function DocumentDialog({
       delete next.anexo;
       return next;
     });
-    // Stub: guarda só nome/tamanho (bytes ficam no backend/object storage — TODO).
     setAnexo({ nome: f.name, tamanho: f.size });
   }
 
@@ -641,10 +638,10 @@ function DocumentDialog({
             <Input id="doc-uf" value={uf} onChange={(e) => setUf(e.target.value)} maxLength={2} placeholder="SP" />
           </Field>
           <Field label="Validade" htmlFor="doc-validade">
-            <Input id="doc-validade" type="date" value={validade ?? ""} onChange={(e) => setValidade(e.target.value)} />
+            <DatePicker id="doc-validade" value={validade ?? ""} onChange={setValidade} />
           </Field>
           <Field label="Anexo (opcional)" htmlFor="doc-anexo" error={errors.anexo} hint="Foto/escaneamento até 5 MB — guarda nome/tamanho neste stub.">
-            <Input id="doc-anexo" type="file" accept="image/*,.pdf" onChange={onFile} aria-invalid={!!errors.anexo} aria-describedby={errors.anexo ? "doc-anexo-error" : undefined} />
+            <FileInput id="doc-anexo" accept="image/*,.pdf" onFile={onFile} hint="Até 5 MB" aria-invalid={!!errors.anexo} aria-describedby={errors.anexo ? "doc-anexo-error" : undefined} />
             {anexo && (
               <p className="m-0 mt-1 inline-flex items-center gap-1 text-callout text-text2">
                 <Paperclip size={14} strokeWidth={1.75} aria-hidden="true" />

@@ -8,7 +8,6 @@ import { LicensesService } from './licenses.service';
 import { RevealRateLimitGuard } from './reveal.guard';
 import type { AuthPrincipal } from '../../common/auth/jwt-payload';
 
-// Licensing core (Fase 3, PROJECT.md §§1-2): /v1/licenses. Respostas sempre
 // mascaradas; plaintext só em issue (1x, entrega) e reveal (auditado).
 // Devices/offline-token: outro workstream (endpoints separados).
 @Controller('licenses')

@@ -1,8 +1,5 @@
-// Webhook Asaas (Fase 4, PROJECT.md §5 + REQUIREMENTS.md §3).
 // - `POST /v1/billing/webhooks/asaas` (público, `@Public()` — o Asaas não
 //   tem JWT; autentica via header `asaas-access-token` timing-safe + IP
-//   allowlist TODO). Preserva `rawBody` (exige `rawBody: true` no
-//   `NestFactory.create` — TODO(orquestrador) em `apps/api/src/main.ts`,
 //   uma linha; sem ele cai p/ `JSON.stringify(body)` com warn).
 // - `POST /v1/billing/webhooks/apply` (interno worker→API, `@Public()` +
 //   `x-internal-key`): executa RECEIVED→VALIDATED→APPLIED. Sem a chave

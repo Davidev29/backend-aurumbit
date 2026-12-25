@@ -1,12 +1,19 @@
 import { Suspense } from "react";
+import dynamic from "next/dynamic";
 import { PortalProvider } from "@/lib/portal-context";
 import { Navbar, Footer, StickyCta, BackToTop } from "@/components/layout";
-import { Hero, SummarySection, ProductsSection, PurposeSection, ServicesSection, AiAgentsSection, CostBenefitSection, AssuranceSection, HowItWorksSection, FaqSection, FinalCTASection } from "@/components/sections";
+import { Hero, ProductsSection, PurposeSection, ServicesSection, ITDepartmentSection, AiAgentsSection, CostBenefitSection, AssuranceSection, HowItWorksSection, FaqSection, FinalCTASection } from "@/components/sections";
 import { AuthModalWrapper } from "@/components/auth/AuthModalWrapper";
-import { ChatWidget } from "@/components/support/ChatWidget";
 import { LoginParamOpener } from "@/components/auth/LoginParamOpener";
 import { mockCatalogPage } from "@/lib/mocks";
 import { joinPtBr, normalizePlatforms, operatingSystemsFrom, platformLabel } from "@/lib/platforms";
+import { fetchCatalogFromUpstream } from "@/lib/catalog";
+import { resolveUpstream } from "@/lib/upstream";
+
+const ChatWidget = dynamic(
+  () => import("@/components/support/ChatWidget").then((m) => m.ChatWidget),
+  { ssr: false }
+);
 
 export const revalidate = 60;
 
@@ -34,7 +41,7 @@ const FAQS = [
   {
     question: "Posso cancelar quando quiser?",
     answer:
-      "As condições e os prazos de cancelamento ficam escritos antes de você confirmar o pagamento. Se precisar cancelar, fale com nosso atendimento em português: contato@aurumbit.com.",
+      "Sim. Você pode cancelar quando quiser, sem multa e sem burocracia. As condições completas (prazos, reembolso e o que acontece com o acesso) ficam escritas antes de você confirmar o pagamento, e nosso atendimento explica tudo em português: contato@aurumbit.com.",
   },
   {
     question: "Meus dados e os dos meus clientes estão protegidos?",
@@ -49,6 +56,11 @@ const FAQS = [
     answer: "",
   },
   {
+    question: "Tem teste grátis?",
+    answer:
+      "Ainda não oferecemos teste grátis. Se isso for importante para a sua decisão, fale com a gente — estamos avaliando e queremos entender sua necessidade: contato@aurumbit.com.",
+  },
+  {
     question: "Se eu trocar de computador, perco a chave?",
     answer:
       "Não. As regras para trocar de computador estão escritas no seu plano — e se precisar, nosso atendimento ajuda em português.",
@@ -56,9 +68,22 @@ const FAQS = [
 ];
 
 export default async function LandingPage() {
-  // Server Component: primeira pintura + SEO com dados do backend.
-  // Sem `API_INTERNAL_URL` usa o catálogo stub (mesma fonte do BFF).
-  const products = mockCatalogPage("", null).data;
+  // Server Component: primeira pintura + SEO com dados reais do catálogo (API).
+  // Em dev sem API configurada, usa mock apenas como fallback local.
+  let products = mockCatalogPage("", null).data;
+  const resolved = resolveUpstream();
+  if (resolved.kind === "upstream") {
+    try {
+      products = await fetchCatalogFromUpstream(resolved.base);
+    } catch {
+      if (process.env.NODE_ENV === "production") throw new Error("Falha ao carregar catálogo do backend.");
+      // fallback local em dev quando API indisponível
+      products = mockCatalogPage("", null).data;
+    }
+  } else if (resolved.kind === "missing") {
+    if (process.env.NODE_ENV === "production") throw new Error("API_INTERNAL_URL não configurada.");
+    products = mockCatalogPage("", null).data;
+  }
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://aurumbit.com";
 
   // Resumo honesto do que o site suporta (union dos produtos), usado no FAQ.
@@ -152,11 +177,11 @@ export default async function LandingPage() {
         <Navbar />
         <main id="main-content" tabIndex={-1} className="pt-0 focus:outline-none">
           <Hero />
-          <SummarySection />
           <ProductsSection products={products} />
           <PurposeSection />
           <HowItWorksSection />
           <ServicesSection />
+          <ITDepartmentSection />
           <AiAgentsSection />
           <CostBenefitSection />
           <AssuranceSection />

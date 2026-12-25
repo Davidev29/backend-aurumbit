@@ -19,7 +19,6 @@ import { FinanceAutomationService } from './finance-automation.service';
 import { FinanceNotificationsService } from './finance-notifications.service';
 import { FinanceReadGuard } from './finance-read.guard';
 
-// Automação financeira (Fase 5+, PROJECT.md §3/§5):
 // - `POST /v1/finance/expenses` (admin, `Idempotency-Key`): cria a despesa e,
 //   quando solicitado e suportado, paga via Asaas Bill Payments com
 //   agendamento automático (vencido = imediato, regra Asaas).

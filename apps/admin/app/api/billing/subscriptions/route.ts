@@ -6,7 +6,6 @@ import {
   toSubscriptionView,
   type NestSubscriptionRow,
 } from "@/lib/billing/map";
-import { mockSubscriptionPage } from "@/lib/mocks";
 import type { SubscriptionStatus } from "@/lib/types";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
@@ -16,7 +15,7 @@ const STATUSES: SubscriptionStatus[] = ["DRAFT", "ACTIVE", "PAST_DUE", "SUSPENDE
  * BFF `GET /api/billing/subscriptions?status=&cursor=` →
  * Nest `GET /v1/billing/subscriptions` (cursor pagination `{data, meta}`).
  * Valor/próxima cobrança vêm da fatura mais recente (enriquecido no Nest).
- * Stub auditado (`lib/mocks.ts`) sem `API_INTERNAL_URL`.
+ * Sem `API_INTERNAL_URL`: 502 `UPSTREAM_MISSING` (nunca stub).
  */
 export async function GET(req: NextRequest) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -63,11 +62,8 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  const rawStatus = q.get("status");
-  const status = STATUSES.includes(rawStatus as SubscriptionStatus)
-    ? (rawStatus as SubscriptionStatus)
-    : null;
   return NextResponse.json(
-    mockSubscriptionPage(status, q.get("cursor"), Number(q.get("limit")) || 20),
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
   );
 }

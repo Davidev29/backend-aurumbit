@@ -1,4 +1,3 @@
-// Política pura de detecção de clone (Fase 3, PROJECT.md §4). Sem I/O — coberta por unit test.
 // Sinais (qualquer um marca `cloned_suspect`):
 // - `future-iat`: token/offline apresentado com iat além da tolerância de relógio (5min).
 // - `ctr-rollback`: contador do token < último contador visto (replay/rollback).

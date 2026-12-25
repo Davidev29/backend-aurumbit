@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthHeaders, upstreamAuthJsonHeaders } from "@/lib/api/upstream";
-import { mockProductByCode, mockWriteProduct } from "@/lib/mocks";
 import {
   PRODUCT_DELIVERY_MODES,
   PRODUCT_PLATFORM_IDS,
@@ -157,7 +156,7 @@ function composeDetail(code: string, product: Record<string, unknown>, planRows:
  *   no histórico como não-vigentes);
  * - imagens do Nest trazem `url` do backend — reescritas p/ o proxy do BFF
  *   (`/api/products/:code/images/:id`, mesma origem — CSP `img-src 'self'`).
- * 404 sem PII. TODO(backend pronto): remover stub — composição abaixo assume.
+ * 404 sem PII.
  */
 export async function GET(req: NextRequest, { params }: { params: { code: string } }) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -188,11 +187,10 @@ export async function GET(req: NextRequest, { params }: { params: { code: string
     }
   }
 
-  const product = mockProductByCode(params.code);
-  if (!product) {
-    return NextResponse.json({ code: "NOT_FOUND", message: "Produto não encontrado." }, { status: 404 });
-  }
-  return NextResponse.json(product);
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -218,14 +216,12 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 /**
  * Validação do BFF (espelha o `ValidationPipe`/`assertWritableShape` do Nest).
  *
- * Existe aqui para três motivos, todos do mesmo tipo:
+ * Existe aqui para dois motivos, ambos do mesmo tipo:
  * 1. a UI fala com o BFF, então a mensagem em pt-BR precisa chegar sem ida
  *    ao upstream;
  * 2. o corpo NUNCA é repassado cru — o que sai daqui tem só chaves da lista
  *    branca, já normalizadas (`platforms` em ordem canônica, números
- *    validados), então o Nest recebe exatamente o que a tela mostrou;
- * 3. o caminho de STUB aplica as MESMAS regras — senão o stub aceitaria o que
- *    o backend recusa, e o operador aprenderia a regra errada.
+ *    validados), então o Nest recebe exatamente o que a tela mostrou.
  *
  * `requireAll` = PUT: todo campo editável precisa estar presente (é o que
  * separa PUT de PATCH); ausente → 422 listando o que falta.
@@ -413,20 +409,10 @@ async function handleWrite(req: NextRequest, code: string, mode: WriteMode): Pro
     }
   }
 
-  // Stub (sem `API_INTERNAL_URL`): grava SÓ em memória, marcado como sintético.
-  const result = mockWriteProduct(code, payload, mode === "PUT");
-  if (result.outcome === "not-found") {
-    return NextResponse.json({ code: "NOT_FOUND", message: "Produto não encontrado." }, { status: 404 });
-  }
-  if (result.outcome === "conflict") {
-    return NextResponse.json({ code: "CONFLICT", message: result.message }, { status: 409 });
-  }
-  return NextResponse.json({
-    ...result.product,
-    mode: "stub",
-    notice:
-      "API_INTERNAL_URL ausente — alteração gravada apenas na memória desta sessão (dados SINTÉTICOS, nada foi para o banco).",
-  } satisfies ProductWriteResponse);
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }
 
 /** Atualização PARCIAL: só os campos enviados mudam. Idempotente. */

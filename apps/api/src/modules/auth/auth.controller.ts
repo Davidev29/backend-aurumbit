@@ -102,7 +102,6 @@ export class AuthController {
   async refresh(@Req() req: any, @Body() dto: RefreshDto, @Res({ passthrough: true }) res: Response) {
     try {
       const fromCookie = !dto.refreshToken && parseRefreshCookie(req) !== '';
-      // Fase 6 (CSRF): refresh via cookie httpOnly exige request same-origin.
       // Token no corpo (curl/SDK/app) segue sem a checagem — CSRF é ameaça de navegador.
       if (fromCookie) {
         const host =
@@ -236,7 +235,6 @@ export class AuthController {
     }
   }
 
-  // Fase 6 (LGPD): portabilidade e eliminação no domínio auth.
   // Ordem canônica (runbook): `customers/gdpr/anonymize` primeiro (pode
   // negar 409 ACTIVE com vigência), depois este endpoint.
   @Get('gdpr/export')

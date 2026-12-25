@@ -1,5 +1,4 @@
 // Webhook Asaas: recepção (ack <2s) + aplicação (VALIDATED→APPLIED).
-// Fase 4, PROJECT.md §5. Não reescreve o billing core: persiste só o
 // `webhook_receipts` do domínio billing e delega o efeito de domínio
 // (payment/invoice) ao `PaymentApplyPort` — o orquestrador conecta a
 // implementação sobre `BillingService` (confirm/refund); sem ela, o
@@ -196,7 +195,6 @@ export class BillingWebhookService {
     this.metrics.inc('billing.webhook.received');
 
     // Enqueue best-effort: falha NÃO quebra o ack (receipt persiste;
-    // reconciliação/sweeper re-enfileira — TODO sweeper dedicado).
     try {
       await this.queue?.add(
         'apply',

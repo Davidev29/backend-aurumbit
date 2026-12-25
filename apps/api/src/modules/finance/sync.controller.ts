@@ -1,4 +1,3 @@
-// Endpoint interno worker→API do sync billing→finance (Fase 5).
 // `POST /v1/finance/internal/sync` (interno, `@Public()` + `x-internal-key`):
 // recebe o envelope do outbox billing e aplica via FinanceSyncService
 // (idempotente por eventId). Sem a chave interna (`INTERNAL_WEBHOOK_KEY`,

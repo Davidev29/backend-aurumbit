@@ -39,7 +39,6 @@ export function BlockCustomerDialog({
     setPending(true);
     setError(null);
     try {
-      // Stub: sem endpoint de bloqueio no Nest — persiste em sessão
       // (fonte única p/ tabela + modal) e registra primária + secundárias
       // (entitlement/billing/finance) sob o mesmo `correlationId`.
       await new Promise((r) => setTimeout(r, 400));

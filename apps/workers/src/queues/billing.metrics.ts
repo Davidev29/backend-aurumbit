@@ -1,6 +1,4 @@
-// Métricas billing.* do lado workers (Fase 4, PROJECT.md §5).
 // Contadores in-memory por processo (sem prom-client neste pacote; o wire
-// Prometheus vive em libs/observability — TODO Fase 5 expor `billing_webhook_*`
 // no `/metrics` a partir destes contadores).
 
 export type BillingWorkerMetric =

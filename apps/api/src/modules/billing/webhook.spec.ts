@@ -1,4 +1,3 @@
-// Testes do webhook Asaas (Fase 4, PROJECT.md §5).
 // Persistência em SQLite real (Prisma) via createTestDb; fila em memória.
 
 import { UnauthorizedException } from '@nestjs/common';

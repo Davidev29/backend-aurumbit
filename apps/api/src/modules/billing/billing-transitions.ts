@@ -1,4 +1,3 @@
-// Transições Billing (Fase 4, PROJECT.md §5).
 // Núcleo compartilhado por billing.service (PG) e billing-flow.service
 // (memória/e2e). Ilegal → `IllegalTransitionError` (o chamador converte em
 // 422/REJECTED + alerta, SEM sobrescrever a linha).
@@ -241,7 +240,6 @@ export function outboxTypeForPaymentStatus(status: string): string | null {
 // --- INVARIANTE: eventId de outbox == jobId do relay -------------------------
 // O relay publica com `jobId = eventId` (`common/outbox/outbox-relay.ts` e
 // `apps/workers/src/queues/outbox.relay.ts`). O jobId é a chave de dedupe da
-// fila: um formato instável quebraria o singleton e o replay. Logo: TODO
 // eventId de outbox tem exatamente 3 segmentos `dominio:evento:id` (e nunca
 // pode ser um inteiro puro).
 /** Higieniza a parte "id": um `:` viraria um 4º segmento (jobId inválido). */

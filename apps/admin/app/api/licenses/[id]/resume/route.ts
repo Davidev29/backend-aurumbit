@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthJsonHeaders } from "@/lib/api/upstream";
-import { mockLicenseById } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
@@ -46,28 +45,10 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     return NextResponse.json(data, { status: upstream.status });
   }
 
-  // Stub (sem `API_INTERNAL_URL`): espelha a regra do Nest (só suspensa volta).
-  const license = mockLicenseById(params.id);
-  if (!license) {
-    return NextResponse.json({ code: "NOT_FOUND", message: "Licença não encontrada." }, { status: 404 });
-  }
-  if (reason.trim().length < 10) {
-    return NextResponse.json(
-      { code: "UNPROCESSABLE", message: "Motivo deve ter ao menos 10 caracteres." },
-      { status: 422 },
-    );
-  }
-  if (license.status !== "suspended") {
-    return NextResponse.json(
-      { code: "CONFLICT", message: "Só licença suspensa pode ser reativada." },
-      { status: 409 },
-    );
-  }
-  // Reativar NÃO ressuscita prazo vencido: se o `expiresAt` já passou, a
-  // licença volta e o relógio a deriva para grace/expired na mesma hora. A UI
-  // mostra isso; o extend é o caminho para devolver vigência.
-  license.status = new Date(license.expiresAt).getTime() < Date.now() ? "expired" : "active";
-  return NextResponse.json({ ...license, stub: true });
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }
 
 function forwardIdempotency(req: NextRequest): Record<string, string> {

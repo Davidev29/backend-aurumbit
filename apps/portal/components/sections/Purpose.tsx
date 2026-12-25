@@ -5,6 +5,7 @@ import { Reveal } from "@/components/motion";
 import { cn } from "@/lib/utils";
 import { scrollToSelector } from "@/lib/scroll";
 import { Button, GoldIcon, SectionHeading } from "@/components/ui";
+import { LeadForm } from "@/components/leads/LeadForm";
 import {
   WifiOff,
   Receipt,
@@ -59,7 +60,7 @@ export function PurposeSection() {
       {/* Fundo foto + véu + vidro idênticos aos do banner (HeroLiquidBrand)
           e da vitrine (#produtos): conteúdo em z-[2]. */}
       <div className="hero-brand-photo" aria-hidden="true">
-        <img src="/terceira-secao.jpg" alt="" width={720} height={404} loading="lazy" draggable={false} />
+        <img src="/terceira-secao.webp" alt="" width={720} height={404} loading="lazy" draggable={false} />
       </div>
       <div className="hero-brand-veil" aria-hidden="true" />
       <div className="hero-brand-glass" aria-hidden="true" />
@@ -111,6 +112,21 @@ export function PurposeSection() {
             ))}
           </div>
         </div>
+
+        {/* Captura de lead (lead magnet) */}
+        <Reveal variant="slide-up" delay={0.15}>
+          <div className="mx-auto mt-10 max-w-3xl">
+            <LeadForm
+              title="Receba o comparativo de planos"
+              subtitle="Enviamos por e-mail um resumo dos planos e do que cada um resolve."
+              defaultMessage="Quero receber o comparativo de planos da AurumBit."
+              triageTopic="lead-magnet"
+              triageLabel="Comparativo de planos"
+              submitLabel="Receber comparativo"
+              compact
+            />
+          </div>
+        </Reveal>
 
         {/* CTAs */}
         <Reveal variant="slide-up" delay={0.2}>

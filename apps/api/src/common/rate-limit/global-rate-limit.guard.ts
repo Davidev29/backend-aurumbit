@@ -1,6 +1,5 @@
 import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 
-// Rate-limit global por prefixo (Fase 6, aditivo).
 // Presets espelhados 1:1 de `libs/security` `RATE_LIMITS` (apps/api compila
 // com rootDir próprio — mesmo padrão de `auth/rate-limit.ts` e
 // `licensing/reveal.guard.ts`; qualquer divergência deve ser alinhada lá):

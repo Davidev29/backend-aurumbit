@@ -3,7 +3,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { AuditService } from '../audit/audit.service';
 import { FinanceMetrics } from './finance-metrics';
 
-// Fluxo financeiro canônico (Fase 5, PROJECT.md §3 + REQUIREMENTS §3).
 // In-memory + hermético (e2e sem banco externo); adaptador sobre `finance.*`
 // segue o mesmo contrato (UNIQUE(eventId), Transaction único mutador).
 //

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { IAuthRepository, IdentityRow } from './auth.repository';
 import { AuthError, ConsentInput, IDENTITY_STATUS, LoginMfaChallenge, LoginResult, OUTBOX_TYPES } from './auth.types';
 import { emitSecurityEvent, getSecurityEventSink } from '../audit/security-events';
+import { staffRolesForEmail } from '../../common/auth/staff-roles';
 import {
   decryptSecret,
   deriveEncKey,
@@ -147,7 +148,6 @@ export class AuthService {
     try {
       return decryptSecret(enc, current, { keyring: byKid });
     } catch {
-      // Ciphertext legado (sem kid) cifrado com a chave derivada do JWT secret.
       if (legacy) {
         try {
           return decryptSecret(enc, legacy);
@@ -264,10 +264,13 @@ export class AuthService {
     const session = await this.repo.createSession({ identityId, familyId, deviceLabel, expiresAt: new Date(+this.now() + SESSION_TTL_MS) });
     const rawRefresh = randomTokenHex(32);
     await this.repo.createRefreshToken({ sessionId: session.id, familyId, tokenHash: sha256Hex(rawRefresh), parentHash: null, expiresAt: new Date(+this.now() + REFRESH_TTL_MS) });
+    // Ponte RBAC de staff: papel só p/ e-mail na allowlist (ver staff-roles.ts).
+    const identity = await this.repo.findIdentityById(identityId);
+    const roles = staffRolesForEmail(identity?.emailNorm);
     return {
       // Emissão implica identidade verificada (login barra EMAIL_NOT_VERIFIED
       // antes daqui) — expõe p/ a cadeia global `VerifiedEmailGuard`.
-      accessToken: signAccessToken({ sub: identityId, sid: session.id, fid: familyId, mfa, email_verified: true }, this.secret, { issuer: this.issuer, audience: this.audience, ttlSec: this.accessTtlSec }),
+      accessToken: signAccessToken({ sub: identityId, sid: session.id, fid: familyId, mfa, email_verified: true, roles }, this.secret, { issuer: this.issuer, audience: this.audience, ttlSec: this.accessTtlSec }),
       refreshToken: rawRefresh,
       tokenType: 'Bearer',
       expiresIn: this.accessTtlSec,
@@ -292,7 +295,6 @@ export class AuthService {
     if (!ok) {
       // Contador/lockout derivados do statement atômico (D2-2).
       const after = await this.failAttempt(identity.id);
-      // E7 (Fase 9): trilha de segurança best-effort (fire-and-forget —
       // nunca muda a decisão/anti-enumeração do login).
       void emitSecurityEvent(getSecurityEventSink(), {
         type: 'LOGIN_FAILED',
@@ -364,7 +366,6 @@ export class AuthService {
   private async denyReuse(rec: { id: string; familyId: string }, actorId?: string | null): Promise<never> {
     await this.repo.updateRefreshToken(rec.id, { status: 'REUSED' }).catch(() => undefined);
     await this.revokeFamily(rec.familyId, 'REUSE_DETECTED', rec.familyId);
-    // E7 (Fase 9): reuso detectado — trilha best-effort (decisão inalterada).
     void emitSecurityEvent(getSecurityEventSink(), {
       type: 'TOKEN_ROTATED',
       actorId: actorId ?? undefined,
@@ -424,7 +425,6 @@ export class AuthService {
       if (this.isBenignRotationRace(fresh)) throw new AuthError('INVALID_TOKEN', 401, 'Sessão inválida.');
       return this.denyReuse(fresh, session.identityId);
     }
-    // E7 (Fase 9): rotação legítima — trilha best-effort (decisão inalterada).
     void emitSecurityEvent(getSecurityEventSink(), {
       type: 'TOKEN_ROTATED',
       actorId: session.identityId,
@@ -437,7 +437,7 @@ export class AuthService {
     await this.repo.updateSession(session.id, { lastSeenAt: this.now() });
     return {
       // Continuidade de sessão verificada (login barrou não-verificados).
-      accessToken: signAccessToken({ sub: session.identityId, sid: session.id, fid: rec.familyId, mfa: identity.mfaEnabled, email_verified: true }, this.secret, { issuer: this.issuer, audience: this.audience, ttlSec: this.accessTtlSec }),
+      accessToken: signAccessToken({ sub: session.identityId, sid: session.id, fid: rec.familyId, mfa: identity.mfaEnabled, email_verified: true, roles: staffRolesForEmail(identity.emailNorm) }, this.secret, { issuer: this.issuer, audience: this.audience, ttlSec: this.accessTtlSec }),
       refreshToken: nextRaw,
       tokenType: 'Bearer',
       expiresIn: this.accessTtlSec,
@@ -569,7 +569,6 @@ export class AuthService {
     if (!cred?.mfaSecretEnc) throw new AuthError('MFA_NOT_ENROLLED', 400);
     const secret = this.decryptMfaSecret(cred.mfaSecretEnc, identityId);
     if (!verifyTotp(secret, code, atMs ?? +this.now())) {
-      // E7 (Fase 9): falha de verificação do enroll — trilha best-effort.
       void emitSecurityEvent(getSecurityEventSink(), {
         type: 'MFA_FAILED',
         actorId: identityId,
@@ -599,7 +598,6 @@ export class AuthService {
     const secret = this.decryptMfaSecret(cred.mfaSecretEnc, sub);
     if (!verifyTotp(secret, code, atMs ?? +this.now())) {
       await this.failAttempt(sub);
-      // E7 (Fase 9): falha de MFA no login — trilha best-effort (decisão inalterada).
       void emitSecurityEvent(getSecurityEventSink(), {
         type: 'MFA_FAILED',
         actorId: sub,
@@ -614,11 +612,9 @@ export class AuthService {
   }
 
   // ------------------------------------------------------------------- gdpr
-  // Fase 6 (LGPD, stub→real mínimo). Escopo do domínio auth: identidade,
   // sessões e consents. Sem cross-schema: a vigência de licença vive no domínio
   // customers — o bloqueio 409 `ACTIVE com vigência` é aplicado lá
   // (CustomersService.anonymize). Ordem canônica no runbook: customers
-  // primeiro (pode negar 409), depois auth (este método).
   // - export: JSON portável, e-mail MASCARADO, sem passwordHash, sem hashes
   //   de token, sem segredo MFA.
   // - anonymize: revoga sessões/famílias, limpa credencial/segredos, apaga

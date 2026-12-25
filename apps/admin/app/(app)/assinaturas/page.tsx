@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Ban, CircleCheck, CircleX, FileText, Info, Pause, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Field } from "@/components/ui/Field";
+import { Field, Select } from "@/components/ui/Field";
 import { Pager, Table, Td, Th } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/feedback/EmptyState";
@@ -57,9 +57,6 @@ const STATUS_ICON: Record<SubscriptionStatus, typeof Info> = {
   EXPIRED: CircleX,
 };
 
-const SELECT_CLASS =
-  "w-full min-h-[44px] px-3 rounded-base text-body text-text1 bg-bg2 border border-line2 focus-ring";
-
 /**
  * Assinaturas (Fase 4 — REQUIREMENTS §3).
  * Gate: `billing.read` (manager+). Cancelamento exige `billing.manage` +
@@ -106,9 +103,8 @@ export default function AssinaturasPage() {
         </div>
         <div className="max-w-[20rem]">
           <Field label="Estado" htmlFor="sub-status">
-            <select
+            <Select
               id="sub-status"
-              className={SELECT_CLASS}
               value={status}
               onChange={(e) => {
                 setStatus(e.target.value as "" | SubscriptionStatus);
@@ -121,7 +117,7 @@ export default function AssinaturasPage() {
                   {o.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </Field>
         </div>
 

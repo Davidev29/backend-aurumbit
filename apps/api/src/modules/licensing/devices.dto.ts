@@ -1,6 +1,5 @@
 import { IsInt, IsOptional, IsString, Matches, MaxLength, Min } from 'class-validator';
 
-// DTOs dos devices/offline-token (Fase 3, workstream devices).
 // Arquivo separado do `dto.ts` do License-core (outro workstream) p/ evitar
 // colisão. Rotas: POST :id/devices/link|unlink|rotate, GET :id/devices,
 // POST :id/devices/:hash/block, POST :id/validate, GET :id/offline-token.

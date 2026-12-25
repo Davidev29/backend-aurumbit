@@ -6,8 +6,6 @@ import {
   sanitizeAuditMetadata,
 } from './audit-record';
 
-// Trilha append-only em memória (Fase 3 + e2e sem PG). A API propositalmente
-// NÃO expõe update/delete. Fase 4: adaptador PG sobre `audit.audit_events`
 // (só INSERT + SELECT), particionado, retenção 5a (LGPD.md).
 @Injectable()
 export class AuditService {

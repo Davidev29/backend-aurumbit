@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import type { FinanceExportScope } from "@/lib/types";
-import { apiUrlFor, requireOrgId, upstreamRequiredOr502 } from "@/lib/api/upstream";
+import { apiUrlFor, orgIdFrom, requireOrgId, upstreamRequiredOr502 } from "@/lib/api/upstream";
 
 const API_INTERNAL_URL = apiUrlFor("finance");
 const SCOPES: FinanceExportScope[] = ["payables", "receivables", "transactions"];
 
 export async function GET(req: NextRequest) {
-  const orgId = req.headers.get("x-org-id") ?? "";
+  const orgId = orgIdFrom(req);
   const q = req.nextUrl.searchParams;
   const scope = q.get("scope");
 

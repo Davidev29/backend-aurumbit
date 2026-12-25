@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthHeaders } from "@/lib/api/upstream";
-import { mockCustomerDetail, mockCustomerPage } from "@/lib/mocks";
 import type { CustomerRow, CustomerStageFilter } from "@/lib/customers";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
@@ -10,7 +9,7 @@ const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
  * BFF `GET /api/customers?q=&stage=&cursor=` → Nest `GET /v1/admin/customers`
  * (funil prospect → cliente, materializado de `auth.user_identities`).
  *
- * Sem `API_INTERNAL_URL`: `mockCustomerPage` (stub auditado de demonstração).
+ * Sem `API_INTERNAL_URL`: 502 `UPSTREAM_MISSING` (nunca mock).
  * Com upstream: falha real NUNCA cai em mock (anti-mock, DS §11) — 502.
  */
 export async function GET(req: NextRequest) {
@@ -68,32 +67,10 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // Stub dev-only (sem backend). Mantém o formato de página p/ a tela não
-  // conhecer a origem — e a UI sinaliza quando os dados são demonstração.
-  const page = mockCustomerPage(q.get("q") ?? "", cursor);
-  const rows = page.data.map((c) => {
-    const detail = mockCustomerDetail(c.id);
-    return {
-      id: c.id,
-      name: c.name,
-      email: detail?.email ?? "",
-      stage: c.status === "blocked" ? ("SUSPENDED" as const) : ("ACTIVE" as const),
-      status: c.status,
-      emailVerified: true,
-      docMasked: detail?.docMasked ?? "",
-      organizationId: detail?.organizationId ?? "",
-      createdAt: detail?.createdAt ?? new Date().toISOString(),
-      stageChangedAt: detail?.createdAt ?? new Date().toISOString(),
-      products: [],
-      licensesCount: c.licensesCount,
-      stub: true,
-    };
-  });
-  const filtered = stage ? rows.filter((r) => r.stage === stage) : rows;
-  return NextResponse.json({
-    data: filtered.slice(0, limit),
-    meta: { nextCursor: null, limit },
-  });
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }
 
 const STAGES = ["PROSPECT", "PENDING_PAYMENT", "ACTIVE", "SUSPENDED", "CANCELLED"] as const;

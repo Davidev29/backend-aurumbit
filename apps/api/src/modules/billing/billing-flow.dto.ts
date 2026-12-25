@@ -1,7 +1,6 @@
 import { Expose, Type } from 'class-transformer';
 import { IsInt, IsOptional, IsString, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 
-// DTOs do fluxo canônico Order→Invoice→Payment + webhook Asaas mock (Fase 4,
 // workstream workers/outbox). Separados de `billing.dto.ts` (core do outro
 // workstream — não reescrito). TS camelCase, fio snake_case via @Expose.
 

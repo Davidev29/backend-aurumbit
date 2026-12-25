@@ -2,6 +2,9 @@ import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import type { CanActivate, ExecutionContext } from '@nestjs/common';
 import { STAFF_ROLES } from '../auth/jwt-payload';
 import type { AuthPrincipal } from '../auth/jwt-payload';
+import { allowedStaffEmails } from '../auth/staff-roles';
+
+export { allowedStaffEmails } from '../auth/staff-roles';
 
 /**
  * Acesso de STAFF às rotas administrativas de leitura de clientes.
@@ -27,16 +30,6 @@ export interface StaffDirectory {
 }
 
 export const STAFF_DIRECTORY = 'STAFF_DIRECTORY';
-
-/** Allowlist de e-mails de staff (`ADMIN_STAFF_EMAILS=a@b.com,c@d.com`). */
-export function allowedStaffEmails(): Set<string> {
-  return new Set(
-    (process.env.ADMIN_STAFF_EMAILS ?? '')
-      .split(',')
-      .map((value) => value.trim().toLowerCase())
-      .filter(Boolean),
-  );
-}
 
 @Injectable()
 export class StaffGuard implements CanActivate {

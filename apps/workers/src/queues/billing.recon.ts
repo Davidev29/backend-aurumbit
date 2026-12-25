@@ -1,4 +1,3 @@
-// Tick billing.recon (Fase 4, PROJECT.md §5).
 // - Hourly: pendentes <7d; daily 03:00 America/Sao_Paulo: janela 30d.
 // - Pagina o Asaas (injetável; Sandbox-first), compara `externalId → status`,
 //   emite o sintético `recon:<id>:<data>` pelo mesmo pipeline (`jobId` igual).

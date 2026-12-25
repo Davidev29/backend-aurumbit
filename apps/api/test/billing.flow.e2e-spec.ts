@@ -7,9 +7,6 @@ import { BillingFlowService } from '../src/modules/billing/billing-flow.service'
 
 // Fluxo canônico de faturamento (e2e hermético, sem banco externo):
 // Order → Invoice pending → webhook CONFIRMED (mock Asaas) → PaymentConfirmed
-// outbox → License hook TODO → Email stub; replay = duplicate sem duplicar;
-// transição ilegal = REJECTED. Guarda stub `x-role: admin` (webhook é público,
-// como o Asaas real — sem stub).
 describe('Billing flow (e2e)', () => {
   let app: INestApplication;
   let flow: BillingFlowService;

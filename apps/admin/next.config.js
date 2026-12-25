@@ -1,13 +1,10 @@
 /** @type {import('next').NextConfig} */
 const path = require("path");
 
-// Fase 6: headers de segurança do terminal administrativo.
 // - CSP: `script-src 'unsafe-inline'` é exigência de hidratação do Next 14 sem
-//   nonce-middleware (TODO: nonce por request p/ remover o 'unsafe-inline').
 //   Em DEV o webpack/React Refresh exige ainda `'unsafe-eval'` — sem ele o
 //   `main-app.js` morre com EvalError e a hidratação nunca acontece (menu
 //   travado, rotas mortas). Produção segue sem 'unsafe-eval'.
-//   Todo o resto é restritivo (`frame-ancestors 'none'`, `object-src 'none'`).
 // - Cookies de sessão continuam httpOnly + Secure (prod) + SameSite=Lax
 //   (ver `app/api/auth/*/route.ts`); claims de UI (`aurum_claims`) é espelho
 //   legível SEM segredo — autorização real é sempre do backend (403).
@@ -53,7 +50,6 @@ const nextConfig = {
   // T4: tracing root no RAIZ do monorepo. O Next 14.2 lê
   // `experimental.outputFileTracingRoot` (o top-level existe no schema mas o
   // 14.2 ignora; mantido p/ o Next 15). Sem valor explícito o Next usa o
-  // lockfile mais próximo — o `apps/admin/package-lock.json` legado (removido
   // no T4) forçava raiz = apps/admin e o runner não embarcava o
   // `@aurum-bit/contracts` (workspace:*), quebrando o require em runtime.
   ...(process.platform !== "win32" || process.env.FORCE_STANDALONE === "1"

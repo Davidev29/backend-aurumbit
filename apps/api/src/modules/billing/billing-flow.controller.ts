@@ -4,12 +4,9 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { AsaasWebhookDto, CreateOrderDto } from './billing-flow.dto';
 import { BillingFlowService } from './billing-flow.service';
 
-// Superfície Fase 4 (arquivo NOVO; `billing.controller.ts` stub preservado,
 // sem rotas — não reescrito).
 // - Rotas admin exigem role `billing.manage` no JWT + MFA step-up em escritas.
-// - `POST /webhooks/asaas-mock` é PÚBLICA mock/dev (Asaas não envia o stub):
 //   responde sempre 200 p/ não gerar retry inútil do provedor.
-//   TODO(prod): validar assinatura/token do Asaas + rate-limit por IP.
 @Controller('billing')
 export class BillingFlowController {
   constructor(private readonly flow: BillingFlowService) {}

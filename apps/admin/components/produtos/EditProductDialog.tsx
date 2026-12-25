@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { CircleCheck, Pencil, RefreshCw, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { Field, Input, Textarea } from "@/components/ui/Field";
+import { Checkbox } from "@/components/ui/Choice";
+import { Field, Input, NumberInput, Textarea } from "@/components/ui/Field";
 import { RequirePerm } from "@/lib/auth/permissions";
 import { useToast } from "@/lib/toast";
 import { patchProduct, putProduct } from "@/lib/products";
@@ -326,14 +327,12 @@ export function EditProductDialog({
               hint="Vale para chaves NOVAS. Licenças já emitidas mantêm o limite vigente — este campo não as reescreve."
               error={!machinesValid ? "Inteiro entre 1 e 100." : null}
             >
-              <Input
+              <NumberInput
                 id="edit-machines"
                 mono
-                type="number"
                 min={1}
                 max={100}
                 step={1}
-                inputMode="numeric"
                 value={form.machines}
                 onChange={(e) => patch("machines", e.target.value)}
                 disabled={pending !== null}
@@ -412,19 +411,18 @@ export function EditProductDialog({
               quem substitui o produto inteiro precisa declarar onde ele roda. Para retirar as
               plataformas, use <strong className="text-text1">Salvar alterações</strong> acima.
             </p>
-            <label className="flex cursor-pointer items-start gap-2 text-callout text-text2">
-              <input
-                type="checkbox"
-                checked={confirmPut}
-                onChange={(e) => setConfirmPut(e.target.checked)}
-                disabled={pending !== null || platforms.length === 0}
-                className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
-              />
-              <span>
-                Entendo que campos vazios serão <strong className="text-text1">zerados</strong> e
-                quero substituir o produto inteiro.
-              </span>
-            </label>
+            <Checkbox
+              checked={confirmPut}
+              onChange={setConfirmPut}
+              disabled={pending !== null || platforms.length === 0}
+              label={
+                <span>
+                  Entendo que campos vazios serão <strong className="text-text1">zerados</strong> e
+                  quero substituir o produto inteiro.
+                </span>
+              }
+              className="text-callout text-text2"
+            />
             {platforms.length === 0 && (
               <p className="m-0 mt-1 text-[11px] leading-4 text-text2">
                 Marque ao menos uma plataforma para liberar a substituição total.

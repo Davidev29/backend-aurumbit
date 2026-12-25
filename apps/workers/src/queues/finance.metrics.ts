@@ -1,6 +1,4 @@
-// Métricas finance.* do lado workers (Fase 5, PROJECT.md §§3/5).
 // Contadores in-memory por processo (sem prom-client neste pacote; o wire
-// Prometheus vive em libs/observability — TODO Fase 6 expor `finance_sync_*`
 // e `finance_projection_*` no `/metrics` a partir destes contadores).
 // Cobre os dois consumidores (`finance.sync` + `finance.projection.compute`)
 // mais o ticker de invalidação — sem duplicar `billing.*`.

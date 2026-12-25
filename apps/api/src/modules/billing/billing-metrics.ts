@@ -1,7 +1,4 @@
-// Contadores billing.webhook.* + billing.recon.* (Fase 4, PROJECT.md §5).
 // In-memory por instância (hermético p/ e2e/unit). Produção: espelhar no
-// Prometheus via libs/observability (`billingReconTotal` já existe como stub;
-// `billing_webhook_*` entram no próximo dashboard — TODO Fase 5).
 
 export type BillingMetricName =
   | 'billing.webhook.received'

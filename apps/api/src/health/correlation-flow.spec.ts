@@ -4,7 +4,6 @@ import { envelopeOf } from '../common/outbox/outbox-relay';
 import { sanitizeAuditMetadata } from '../modules/audit/audit-record';
 import { handleEmailSendJob, type EmailSenderStore, type EmailTransport } from '../modules/communications/email-sender.worker';
 
-// Fluxo Outbox→fila→Resend→Audit (Fase 6, 1 fluxo verificado — e-mail).
 // Documentação completa em docs/RUNBOOKS/correlation.md.
 describe('correlationId Outbox→fila→Resend→Audit (fluxo e-mail)', () => {
   beforeEach(() => resetMetricsForTests());

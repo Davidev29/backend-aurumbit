@@ -1,11 +1,9 @@
-// Filas/agendamento da retenção LGPD (Fase 6, PROJECT.md §4).
 // - 5 políticas (1 job cada) com agendamento diário (`retention.daily`).
 // - Driver explícito (`common/queue/queue-driver.ts`): com `QUEUE_DRIVER=sqlite`
 //   o cron da fila agenda; com `memory` (default em testes) o scheduler usa
 //   timers nativos e o driver aparece no log do boot — nunca em silêncio.
 // - Execução real vive em `retention.service.ts` (dry-run default) com
 //   métricas `retention.*` (ver `retention.metrics.ts`).
-// - TODO(Fase 6-hardening): purge real com `DELETE` limitado + batch
 //   (ver builders em `retention.service.ts`).
 
 export const RETENTION_QUEUE = 'retention.daily';

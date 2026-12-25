@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthJsonHeaders } from "@/lib/api/upstream";
-import { mockArchiveProduct } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
@@ -11,9 +10,8 @@ const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
  * DestructiveForm na UI). `motivo` segue no corpo (audit trail, como
  * revoke/refund/cancel). Status ARCHIVED é terminal no backend.
  * Responde o produto + `auditId` (header `X-Aurum-Audit`).
- * TODO(RBAC real): sem helper de `me` no BFF — o stub infere a permissão da
- * sessão como `app/api/auth/me` (manager ↔ sem `product.manage`); o backend
- * real é a fonte (default deny, PROJECT §3).
+ * TODO(RBAC real): sem helper de `me` no BFF; o backend real é a fonte
+ * (default deny, PROJECT §3).
  */
 export async function POST(req: NextRequest, { params }: { params: { code: string } }) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -57,21 +55,10 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
     }
   }
 
-  // Stub: mesma inferência de `app/api/auth/me` — sessão de manager NÃO tem `product.manage`.
-  if (session.includes("u-manager-1")) {
-    return NextResponse.json(
-      { code: "FORBIDDEN", message: "Arquivamento exige product.manage." },
-      { status: 403 },
-    );
-  }
-  const product = mockArchiveProduct(params.code);
-  if (!product) {
-    return NextResponse.json({ code: "NOT_FOUND", message: "Produto não encontrado." }, { status: 404 });
-  }
-  const auditId = newKey();
-  const res = NextResponse.json({ ...product, auditId });
-  res.headers.set("X-Aurum-Audit", auditId);
-  return res;
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }
 
 function newKey(): string {

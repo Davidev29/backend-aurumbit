@@ -250,7 +250,6 @@ function statusWhereInput(
   }
 }
 
-// Fase 3 — Licensing core. Persistência: PrismaService/SQLite (schema único);
 // sem acesso a outros domínios. Toda mutação insere o OutboxEvent na
 // mesma transação (relay publica; consumidores idempotentes por eventId).
 @Injectable()
@@ -542,7 +541,6 @@ export class LicensesService {
   async renewLicense(id: string, kindOverride: string | undefined, actor: string, now = new Date()): Promise<{ license: MaskedLicense; key: string; previousLicenseId: string }> {
     const prev = await this.loadRow(id);
     if (prev.status === 'revoked') throw new ConflictException('licença revogada não pode ser renovada');
-    // Fase 8: vitalícia não renova (não expira). Downgrade lifetime → mensal/
     // anual = revogar + emitir nova (auditoria explícita, sem reescrever kind).
     if (prev.kind === 'lifetime') throw new ConflictException({ code: 'LIFETIME_NO_RENEW', message: 'licença vitalícia não precisa de renovação' });
     if (prev.status === 'pending_payment') throw new ConflictException('licença pendente de pagamento não pode ser renovada');
@@ -762,7 +760,6 @@ export class LicensesService {
       throw new ConflictException('chave não recuperável (falha de decifração)');
     }
     const out = { licenseId: row.id, key, keyMasked: maskFromParts(row.key_last4) };
-    // E7 (Fase 9): revelação — trilha best-effort com SÓ keyMasked (decisão/guards inalterados).
     void emitSecurityEvent(getSecurityEventSink(), {
       type: 'KEY_REVEALED',
       entity: 'license',

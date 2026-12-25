@@ -16,7 +16,7 @@ const navLinks = [
   { href: "#produtos", label: "Produtos" },
   { href: "#solucoes", label: "Soluções" },
   { href: "#como-funciona", label: "Como funciona" },
-  { href: "#servicos", label: "Serviços" },
+  { href: "#servicos", label: "Soluções sob medida" },
   { href: "#ia-especialistas", label: "IA Especialista" },
   { href: "#custo-beneficio", label: "Custo-benefício" },
   { href: "#faq", label: "Dúvidas" },
@@ -147,13 +147,22 @@ export function Navbar() {
                   </Button>
                 </>
               ) : (
-                <Button
-                  variant="primary"
-                  leftIcon={<UserRound className="h-5 w-5" aria-hidden="true" />}
-                  onClick={() => openAuthModal("login")}
-                >
-                  Acessar conta
-                </Button>
+                <>
+                  <Button
+                    variant="outline"
+                    size="md"
+                    onClick={() => scrollToSelector("#produtos")}
+                  >
+                    Ver planos
+                  </Button>
+                  <Button
+                    variant="primary"
+                    leftIcon={<UserRound className="h-5 w-5" aria-hidden="true" />}
+                    onClick={() => openAuthModal("login")}
+                  >
+                    Acessar conta
+                  </Button>
+                </>
               )}
             </div>
           </div>
@@ -267,14 +276,23 @@ export function Navbar() {
                       </Button>
                     </>
                   ) : (
-                    <Button
-                      variant="primary"
-                      className="w-full"
-                      leftIcon={<UserRound className="h-5 w-5" aria-hidden="true" />}
-                      onClick={() => { openAuthModal("login"); setMobileMenuOpen(false); }}
-                    >
-                      Acessar conta
-                    </Button>
+                    <>
+                      <Button
+                        variant="outline"
+                        className="w-full"
+                        onClick={() => { scrollToSelector("#produtos"); setMobileMenuOpen(false); }}
+                      >
+                        Ver planos
+                      </Button>
+                      <Button
+                        variant="primary"
+                        className="w-full"
+                        leftIcon={<UserRound className="h-5 w-5" aria-hidden="true" />}
+                        onClick={() => { openAuthModal("login"); setMobileMenuOpen(false); }}
+                      >
+                        Acessar conta
+                      </Button>
+                    </>
                   )}
                 </motion.div>
               </nav>

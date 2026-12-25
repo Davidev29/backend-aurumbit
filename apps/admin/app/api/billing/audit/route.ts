@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthHeaders } from "@/lib/api/upstream";
 import type { AuditEventView, Page } from "@/lib/types";
-import { mockAuditPage } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
@@ -39,7 +38,7 @@ function toView(e: NestAuditRow): AuditEventView {
  * → Nest `GET /v1/audit/events` (PG append-only, filtros + cursor no servidor).
  * A trilha PG ainda está sendo povoada pelos workstreams (hoje pode estar
  * vazia — EmptyState honesto, nunca stub silencioso).
- * Sem `API_INTERNAL_URL`: stub (`mockAuditPage`).
+ * Sem `API_INTERNAL_URL`: 502 `UPSTREAM_MISSING` (nunca stub).
  */
 export async function GET(req: NextRequest) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -85,16 +84,7 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.json(
-    mockAuditPage(
-      {
-        actor: q.get("actor"),
-        resource: q.get("resource"),
-        correlationId: q.get("correlationId"),
-        from: q.get("from"),
-        to: q.get("to"),
-      },
-      q.get("cursor"),
-      Number(q.get("limit")) || 20,
-    ),
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
   );
 }

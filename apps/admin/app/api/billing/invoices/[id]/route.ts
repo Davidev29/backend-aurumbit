@@ -8,14 +8,13 @@ import {
   type NestInvoiceRow,
   type NestPaymentRow,
 } from "@/lib/billing/map";
-import { mockInvoiceById, mockPaymentsByInvoice } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
 /**
  * BFF `GET /api/billing/invoices/:id` → Nest `GET /v1/billing/invoices/:id` +
  * `GET /v1/billing/invoices/:id/payments` (aba Pagamentos; vazio honesto).
- * Responde `{invoice, payments}` (contrato da UI). Stub sem `API_INTERNAL_URL`.
+ * Responde `{invoice, payments}` (contrato da UI). Sem `API_INTERNAL_URL`: 502.
  */
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -50,9 +49,8 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     }
   }
 
-  const invoice = mockInvoiceById(params.id);
-  if (!invoice) {
-    return NextResponse.json({ code: "NOT_FOUND", message: "Fatura não encontrada." }, { status: 404 });
-  }
-  return NextResponse.json({ invoice, payments: mockPaymentsByInvoice(params.id) });
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }

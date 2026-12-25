@@ -41,6 +41,15 @@ export function requireOrgId(orgId: string | null | undefined): NextResponse | n
   return null;
 }
 
+/**
+ * Org efetiva do request: `x-org-id` enviado pelo cliente (OrgSwitcher) ou,
+ * enquanto o seletor de staff não existe, a org padrão de `ADMIN_DEFAULT_ORG_ID`.
+ * Sem nenhuma das duas → "" e o guard responde 400.
+ */
+export function orgIdFrom(req: { headers: { get(name: string): string | null } }): string {
+  return (req.headers.get("x-org-id") ?? "").trim() || (process.env.ADMIN_DEFAULT_ORG_ID ?? "").trim();
+}
+
 export function upstreamHeaders(session?: string): Record<string, string> {
   return {
     "x-role": "admin",

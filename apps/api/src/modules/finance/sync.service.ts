@@ -1,4 +1,3 @@
-// Consumidor FinanceSyncService — sync billing→finance (Fase 5,
 // PROJECT.md §5). NÃO reescreve billing core nem finance core
 // (LedgerEntry/PayoutRequest intactos): só consome envelopes do outbox
 // billing e escreve as tabelas do domínio finance.
@@ -9,7 +8,6 @@
 // - InvoiceOverdue → Receivable INADIMPLENTE + evento.
 // - RefundCompleted → Payable PAGO + Transaction EXPENSE (parcial vs total
 //   classificado; o flip billing Payment→PARTIALLY_REFUNDED/REFUNDED é
-//   TODO do billing core — escrita cross-schema é proibida).
 // - SubscriptionActivated/Cancelled → invalida ProjectionSnapshot.
 //
 // Idempotência: `create` do ProcessedEvent com UNIQUE(eventId) (P2002 →
@@ -434,7 +432,6 @@ export class FinanceSyncService {
 
   // -- RefundCompleted → Payable PAGO + Transaction EXPENSE ------------------
   //
-  // TODO(billing-hook): o pagamento billing deveria flipar para
   // PARTIALLY_REFUNDED (parcial) ou REFUNDED (total). Escrita cross-schema é
   // proibida (1 banco por domínio, PROJECT.md): o billing core observa
   // `RefundCompleted` pelo próprio pipeline e aplica a transição lá. Aqui
@@ -545,7 +542,6 @@ export class FinanceSyncService {
       payableId,
       transactionId,
       refundClassification,
-      // Stub p/ o billing-hook (TODO acima): o billing core flipa o Payment.
       billingTodo: `Payment→${refundClassification}`,
     });
     outbox.push('FinanceTransactionPosted');
@@ -590,7 +586,6 @@ export class FinanceSyncService {
       });
       snapshotId = upd.id;
     }
-    // Stub: o recálculo real é do reporting (TODO Fase 5+); aqui só o
     // marco de invalidação p/ audit/reporting/notifications.
     await this.emitOutbox(tx, 'Projection', snapshotId, 'ProjectionRecomputed', {
       eventId,

@@ -90,7 +90,6 @@ for (const m of moduleDirs) {
   addNode({ id: `mod:${m}`, type: 'module', label: m, path: `apps/api/src/modules/${m}`, auto: true, note: 'módulo Nest (auto-ingest)' });
 }
 
-// 3. Controllers -> route nodes + owns edges (todos os controllers da API, não só modules)
 const apiSrc = path.join(ROOT, 'apps', 'api', 'src');
 const controllers = listFilesRecursive(apiSrc, (f) => f.endsWith('.controller.ts'));
 let routeCount = 0;
@@ -163,7 +162,6 @@ for (const file of prismaFiles) {
 }
 console.log(`prisma: ${prismaFiles.length} schemas, ${modelCount} models (auto)`);
 
-// 5. Queues/eventos via grep em workers (todos os arquivos, sem teto arbitrário baixo)
 const workersSrc = path.join(ROOT, 'apps', 'workers', 'src');
 const workerFiles = listFilesRecursive(workersSrc, (f) => f.endsWith('.ts'));
 const queueRe = /['"`]([a-z][a-z0-9._-]*\.[a-z0-9._-]+|[a-z]+\.[a-z]+(?:\.[a-z]+)+)['"`]/gi;
@@ -255,7 +253,6 @@ function indexNextApp(appName, modPage, modBff) {
 }
 const portalStats = indexNextApp('portal', 'mod:portal', 'mod:portal-bff');
 const adminStats = indexNextApp('admin', 'mod:admin-ui', 'mod:admin-bff');
-// BFF legado do seed (mod:bff) também é dono das rotas admin (compat)
 for (const [id, n] of [...nodes]) {
   if (n.type === 'bff-route' && n.path && n.path.startsWith('apps/admin/')) addEdge('mod:bff', 'owns', id);
 }

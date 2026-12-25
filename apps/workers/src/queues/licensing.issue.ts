@@ -1,11 +1,8 @@
-// Consumidor `licensing.issue` (Fase 8, Asaas→licença).
 // - Entrada: envelope `billing.payment.confirmed.v1` (relay) com
 //   `paymentId` no payload (jobId = eventId, PROJECT.md §5).
-// - Passos (todos via HTTP injetável, sem `pg` no worker):
 //   1. `GET /v1/billing/internal/issue-context/:paymentId` (x-internal-key)
 //      → refs opacas do pedido (productId/planRef/billingInterval) + titular.
 //   2. `GET /v1/products/plans/:code` (catálogo público) → features+channels
-//      p/ o snapshot da licença (ausente/erro → snapshot vazio = curinga legado).
 //   3. `POST /v1/licenses/internal/issue-from-payment` (x-internal-key,
 //      claim-first por eventId) → `{duplicate:true}` em replay, sem 2ª licença.
 // - Envelope inválido ou pagamento fora de CONFIRMED → DLQ direto (poison).
@@ -128,7 +125,6 @@ export async function handleLicensingIssueJob(
       return { status: 'dlq', eventId: env.eventId };
     }
 
-    // 2. Snapshot de features do plano (catálogo público; falha → curinga legado).
     let features: Array<{ code: string; channel: string }> = [];
     if (ctx.invoice.planRef) {
       try {

@@ -1,4 +1,3 @@
-// Transições Finance (Fase 5, PROJECT.md §5 — mesmo padrão de billing-transitions).
 // Ilegal → `IllegalTransitionError` (o service converte em 422 + alerta,
 // SEM sobrescrever a linha). No-op `from === to` = replay idempotente.
 

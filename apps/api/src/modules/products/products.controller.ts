@@ -78,7 +78,6 @@ export class ProductsController {
   }
 
   // Substituição TOTAL: `name`, `slug`, `description`, `machinesAllowed`,
-  // `platforms` e `deliveryMode` são todos obrigatórios (400 lista o que falta).
   @Put(':code')
   @Roles('STAFF_ADMIN')
   @RequireMfa()

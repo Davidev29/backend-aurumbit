@@ -35,20 +35,29 @@ export async function GET(req: NextRequest, { params }: { params: { code: string
     if (!img?.filename) {
       return NextResponse.json({ code: "NOT_FOUND", message: "Imagem não encontrada." }, { status: 404 });
     }
+    const range = req.headers.get("range");
     const upstream = await fetch(
       `${API_INTERNAL_URL}/v1/product-images/${encodeURIComponent(img.filename)}`,
-      { headers: upstreamAuthHeaders(session) },
+      {
+        headers: {
+          ...upstreamAuthHeaders(session),
+          ...(range ? { Range: range } : {}),
+        },
+      },
     );
     if (!upstream.ok || !upstream.body) {
-      return NextResponse.json({ code: "NOT_FOUND", message: "Imagem não encontrada." }, { status: 404 });
+      return NextResponse.json({ code: "NOT_FOUND", message: "Mídia não encontrada." }, { status: 404 });
     }
     const headers = new Headers();
     const contentType = upstream.headers.get("content-type") ?? img.mime ?? "application/octet-stream";
     headers.set("content-type", contentType);
+    headers.set("accept-ranges", "bytes");
     const length = upstream.headers.get("content-length");
     if (length) headers.set("content-length", length);
+    const contentRange = upstream.headers.get("content-range");
+    if (contentRange) headers.set("content-range", contentRange);
     headers.set("cache-control", "public, max-age=86400");
-    return new NextResponse(upstream.body, { status: 200, headers });
+    return new NextResponse(upstream.body, { status: upstream.status === 206 ? 206 : 200, headers });
   } catch {
     return NextResponse.json(
       { code: "UPSTREAM_UNAVAILABLE", message: "Backend indisponível. Tente novamente." },

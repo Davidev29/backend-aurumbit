@@ -17,7 +17,6 @@ import {
 import { ListInvoicesQueryDto, ListSubscriptionsQueryDto } from './billing-list.dto';
 import { BillingService } from './billing.service';
 
-// Billing core (Fase 4, PROJECT.md §5): /v1/billing. POSTs aceitam
 // `Idempotency-Key` (replay retorna o existente, sem duplicar).
 // Webhook Asaas (RECEIVED→VALIDATED→APPLIED): outro workstream — este
 // controller expõe só o núcleo de cobrança + hooks de aplicação.

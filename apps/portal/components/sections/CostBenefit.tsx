@@ -4,6 +4,8 @@ import { motion } from "framer-motion";
 import { Reveal } from "@/components/motion";
 import { scrollToSelector } from "@/lib/scroll";
 import { Button, GoldIcon, SectionHeading } from "@/components/ui";
+import { LeadForm } from "@/components/leads/LeadForm";
+import { DowntimeCalculator } from "@/components/ui/DowntimeCalculator";
 import {
   FileCheck,
   Ruler,
@@ -95,18 +97,27 @@ export function CostBenefitSection() {
           </div>
         </Reveal>
 
+        <Reveal variant="slide-up" delay={0.15}>
+          <div className="mx-auto mt-8 max-w-4xl">
+            <DowntimeCalculator />
+          </div>
+        </Reveal>
+
         <Reveal variant="slide-up" delay={0.2}>
-          <div className="mx-auto mt-10 flex max-w-4xl flex-col items-center justify-center gap-3 sm:flex-row">
-            <a
-              href="mailto:contato@aurumbit.com?subject=Proposta%20para%20minha%20empresa"
-              className="btn-primary inline-flex min-h-[52px] items-center justify-center gap-2 rounded-base px-6 py-3 text-headline font-bold shadow-glow-sm transition-[box-shadow,transform] duration-150 ease-out hover:shadow-glow focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-accent/30 active:scale-[0.98]"
-            >
-              Pedir proposta
-              <ArrowRight className="h-5 w-5" aria-hidden="true" />
-            </a>
-            <Button variant="outline" size="lg" onClick={scrollToProducts}>
-              Ver programas e planos
-            </Button>
+          <div className="mx-auto mt-10 max-w-3xl">
+            <LeadForm
+              title="Pedir proposta"
+              subtitle="Fale sobre sua operação e receba uma proposta com escopo e preço fechados."
+              defaultMessage="Tenho interesse em uma proposta para minha empresa."
+              triageTopic="custo-beneficio"
+              triageLabel="Proposta comercial"
+              submitLabel="Pedir proposta"
+            />
+            <div className="mt-6 flex justify-center">
+              <Button variant="outline" size="lg" onClick={scrollToProducts}>
+                Ver programas e planos
+              </Button>
+            </div>
           </div>
         </Reveal>
       </div>

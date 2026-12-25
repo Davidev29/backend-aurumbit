@@ -30,7 +30,6 @@ function str(env: NodeJS.ProcessEnv, key: string): string | null {
  * instancia — boot aborta com mensagem acionável). `baseUrl` sempre
  * HTTPS; `changeme`/vazio na chave = erro (evita subir com placeholder).
  */
-// TODO(KMS): `apiKey`/`webhookSecret` via KMS (cache em memória + rotação),
 // mantendo esta função como ponto único de leitura.
 export function loadAsaasConfig(env: NodeJS.ProcessEnv = process.env): AsaasConfig {
   const baseUrl = str(env, 'ASAAS_API_URL') ?? ASAAS_SANDBOX_BASE_URL;

@@ -1,7 +1,6 @@
 import { CanActivate, ExecutionContext, HttpException, HttpStatus, Injectable, SetMetadata } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 
-// Presets espelhados de libs/security RATE_LIMITS (Fase 1). Não importamos o
 // pacote aqui porque apps/api compila com rootDir próprio (tsconfig) — os
 // valores são copiados 1:1 e qualquer divergência deve ser alinhada lá.
 // - login 5/min por IP+email | recovery 3/h por IP+email | mfa 5/5min

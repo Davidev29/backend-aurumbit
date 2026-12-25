@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthJsonHeaders } from "@/lib/api/upstream";
-import { mockLicenseById } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
@@ -57,42 +56,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     return NextResponse.json(data, { status: upstream.status });
   }
 
-  // Stub (sem `API_INTERNAL_URL`): mutação SINTÉTICA em memória, espelhando as
-  // regras do Nest (revoked/vitalícia = 409) p/ a UI não mentir sobre o que é
-  // possível — mas o resultado NÃO volta ao servidor.
-  const license = mockLicenseById(params.id);
-  if (!license) {
-    return NextResponse.json({ code: "NOT_FOUND", message: "Licença não encontrada." }, { status: 404 });
-  }
-  if (reason.trim().length < 10) {
-    return NextResponse.json(
-      { code: "UNPROCESSABLE", message: "Justificativa deve ter ao menos 10 caracteres." },
-      { status: 422 },
-    );
-  }
-  if (!Number.isInteger(months) || months < 1 || months > 12) {
-    return NextResponse.json(
-      { code: "UNPROCESSABLE", message: "Meses deve ser inteiro entre 1 e 12." },
-      { status: 422 },
-    );
-  }
-  if (license.status === "revoked") {
-    return NextResponse.json(
-      { code: "CONFLICT", message: "Licença revogada não pode ser prorrogada." },
-      { status: 409 },
-    );
-  }
-  const previousExpiresAt = license.expiresAt;
-  const base = Math.max(Date.now(), new Date(license.expiresAt).getTime());
-  const d = new Date(base);
-  d.setUTCMonth(d.getUTCMonth() + months);
-  license.expiresAt = d.toISOString();
-  license.graceUntil = new Date(d.getTime() + 3 * 24 * 60 * 60 * 1000).toISOString();
-  license.status = "active";
-  license.degraded = false;
   return NextResponse.json(
-    { license: { ...license }, previousExpiresAt, stub: true },
-    { status: 200 },
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
   );
 }
 

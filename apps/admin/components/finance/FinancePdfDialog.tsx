@@ -5,6 +5,8 @@ import { FileDown } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Field, Input } from "@/components/ui/Field";
+import { DatePicker } from "@/components/ui/DatePicker";
+import { Checkbox, RadioGroup } from "@/components/ui/Choice";
 import { useCan, useMe } from "@/lib/auth/permissions";
 import { listPayables, listReceivables, listTransactions } from "@/lib/finance";
 import { buildFinanceReportHtml, type FinanceReportKind, type FinanceReportRow } from "@/lib/finance-report";
@@ -187,56 +189,35 @@ export function FinancePdfDialog({ onClose }: { onClose: () => void }) {
         saídas pela data de liquidação, com destaque visual verde/vermelho. O documento sai com logomarca Aurum Bit,
         margens A4 e botão de impressão.
       </p>
-      <div className="grid gap-3" role="radiogroup" aria-label="Escopo do relatório">
-        {(
-          [
-            { id: "receitas", title: "Somente receitas", hint: "Recebíveis no período (vencimento)" },
-            { id: "despesas", title: "Somente despesas", hint: "Contas a pagar no período (vencimento)" },
-            { id: "extrato", title: "Entradas + saídas (extrato)", hint: "Todos os lançamentos liquidados no período" },
-          ] as const
-        ).map((o) => (
-          <label
-            key={o.id}
-            className={`flex cursor-pointer items-center gap-3 rounded-card border p-3 text-body ${
-              kind === o.id ? "border-accent bg-accentsoft" : "border-line2 bg-bg2"
-            }`}
-          >
-            <input
-              type="radio"
-              name="pdf-kind"
-              value={o.id}
-              checked={kind === o.id}
-              onChange={() => setKind(o.id)}
-              className="h-5 w-5 shrink-0"
-              style={{ accentColor: "var(--accent)" }}
-            />
-            <span>
-              <span className="block font-semibold text-text1">{o.title}</span>
-              <span className="block text-callout text-text2">{o.hint}</span>
-            </span>
-          </label>
-        ))}
-      </div>
+      <RadioGroup
+        name="pdf-kind"
+        label="Escopo do relatório"
+        variant="cards"
+        className="grid gap-3"
+        value={kind}
+        onChange={setKind}
+        options={[
+          { value: "receitas", label: "Somente receitas", hint: "Recebíveis no período (vencimento)" },
+          { value: "despesas", label: "Somente despesas", hint: "Contas a pagar no período (vencimento)" },
+          { value: "extrato", label: "Entradas + saídas (extrato)", hint: "Todos os lançamentos liquidados no período" },
+        ]}
+      />
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <Field label="De" htmlFor="pdf-de">
-          <Input id="pdf-de" type="date" value={de} onChange={(e) => setDe(e.target.value)} />
+          <DatePicker id="pdf-de" value={de} onChange={setDe} />
         </Field>
         <Field label="Até" htmlFor="pdf-ate">
-          <Input id="pdf-ate" type="date" value={ate} onChange={(e) => setAte(e.target.value)} />
+          <DatePicker id="pdf-ate" value={ate} onChange={setAte} />
         </Field>
       </div>
       <div className="mt-3">
-        <label htmlFor="pdf-confirm" className="flex items-center gap-2 text-callout text-text2">
-          <input
-            id="pdf-confirm"
-            type="checkbox"
-            checked={acknowledged}
-            onChange={(e) => setAcknowledged(e.target.checked)}
-            className="h-5 w-5 shrink-0"
-            style={{ accentColor: "var(--accent)" }}
-          />
-          Confirmo a geração do relatório (uso interno, valores em BRL)
-        </label>
+        <Checkbox
+          id="pdf-confirm"
+          checked={acknowledged}
+          onChange={setAcknowledged}
+          label="Confirmo a geração do relatório (uso interno, valores em BRL)"
+          className="text-callout text-text2"
+        />
       </div>
       {error && (
         <p className="mt-3 text-callout text-danger" role="alert">

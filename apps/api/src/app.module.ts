@@ -34,7 +34,6 @@ import { RetentionModule } from './modules/retention/retention.module';
       envFilePath: [join(__dirname, '..', '..', '.env'), '.env'],
     }),
     // pino em JSON (sem pretty) — requisito T2. Correlação via x-correlation-id (ver main.ts).
-    // TODO(T5): mover para libs/observability com /metrics.
     LoggerModule.forRoot({
       pinoHttp: {
         level: process.env.LOG_LEVEL ?? (process.env.NODE_ENV === 'production' ? 'info' : 'debug'),
@@ -47,7 +46,6 @@ import { RetentionModule } from './modules/retention/retention.module';
     // JwtAuthGuard → SessionGuard → MfaGuard → VerifiedEmailGuard →
     // RolesGuard → CustomerScopeGuard (registrados, nesta ordem, em GuardsModule).
     // GuardsModule vem antes dos domínios para que a cadeia exista antes das rotas.
-    // Fase 6 (aditivo): RateLimitModule antes de GuardsModule para que o
     // GlobalRateLimitGuard proteja login/recovery/webhook antes da cadeia
     // de auth (só age nos 4 prefixos; resto = allow; /health/* excluído).
     RateLimitModule,

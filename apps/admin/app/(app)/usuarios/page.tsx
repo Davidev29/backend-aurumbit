@@ -1,6 +1,5 @@
 import { EffectiveAccessTable } from "@/components/usuarios/EffectiveAccessTable";
 
-// TODO(backend pronto): listar `/v1/users` + grants escopados por org.
 export default function UsuariosPage() {
   return (
     <div>

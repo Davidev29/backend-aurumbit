@@ -1,28 +1,73 @@
 import type { Metadata, Viewport } from "next";
+import { Space_Grotesk, Inter, JetBrains_Mono, Playfair_Display } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
+
+const spaceGrotesk = Space_Grotesk({
+  subsets: ["latin", "latin-ext"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-display",
+  display: "swap",
+  preload: true,
+});
+
+const inter = Inter({
+  subsets: ["latin", "latin-ext"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-sans",
+  display: "swap",
+  preload: true,
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin", "latin-ext"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-mono",
+  display: "swap",
+  preload: true,
+});
+
+const playfairDisplay = Playfair_Display({
+  subsets: ["latin", "latin-ext"],
+  weight: ["400", "500", "600", "700"],
+  style: ["normal", "italic"],
+  variable: "--font-accent",
+  display: "swap",
+  preload: true,
+});
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://aurumbit.com"),
   title: {
-    default: "AurumBit — Sistemas sob medida e agentes IA para sua empresa",
+    default: "AurumBit — Programas para sua empresa que funcionam sem internet",
     template: "%s | AurumBit",
   },
   description:
-    "Desenvolvemos sistemas web, painéis, integrações e automações com a tecnologia certa para cada cliente — e treinamos agentes de IA especialistas no seu setor. Preço fechado antes de começar, sem taxa escondida.",
+    "Programas prontos para lojas e escritórios: funcionam até 7 dias sem internet, chave liberada após o pagamento, Pix, boleto ou cartão e ajuda em português. Preço claro, sem taxa escondida.",
   keywords: [
     "programa para empresa",
-    "funciona sem internet",
-    "licença de software",
-    "Pix boleto cartão",
-    "AurumBit",
     "programa para loja",
     "programa para escritório",
+    "funciona sem internet",
+    "software offline",
+    "sistema para empresa",
+    "Pix boleto cartão",
+    "AurumBit",
   ],
   authors: [{ name: "AurumBit" }],
   creator: "AurumBit",
   publisher: "AurumBit",
-  robots: "index, follow",
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
   alternates: {
     canonical: "/",
   },
@@ -31,22 +76,22 @@ export const metadata: Metadata = {
     locale: "pt_BR",
     url: "/",
     siteName: "AurumBit",
-    title: "AurumBit — Sistemas sob medida e agentes IA para sua empresa",
+    title: "AurumBit — Programas para sua empresa que funcionam sem internet",
     description:
-      "Sistemas web, painéis e integrações com a tecnologia certa para cada cliente, mais agentes IA treinados na base da sua empresa.",
+      "Funcionam até 7 dias sem internet, chave liberada após o pagamento, Pix, boleto ou cartão e ajuda em português.",
     images: [
       {
         url: "/og-image.png",
         width: 1200,
         height: 630,
-        alt: "AurumBit - Programas para sua empresa",
+        alt: "AurumBit — Programas para sua empresa",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
     title: "AurumBit — Programas que funcionam sem internet",
-    description: "Preço claro, Pix/boleto/cartão e ajuda em português.",
+    description: "Preço claro, Pix, boleto ou cartão e ajuda em português.",
     images: ["/og-image.png"],
   },
   icons: {
@@ -79,7 +124,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="pt-BR" suppressHydrationWarning>
+    <html
+      lang="pt-BR"
+      suppressHydrationWarning
+      className={`${spaceGrotesk.variable} ${inter.variable} ${jetbrainsMono.variable} ${playfairDisplay.variable}`}
+    >
       <head>
         <link rel="preload" href="/fundo-banner.jpg" as="image" type="image/jpeg" />
         {/* Anti-FOUC de tema: roda antes da primeira pintura, mesma chave ("theme")
@@ -91,9 +140,7 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body
-        className="font-sans antialiased"
-      >
+      <body className="font-sans antialiased">
         <a href="#main-content" className="skip-link">
           Pular para o conteúdo principal
         </a>

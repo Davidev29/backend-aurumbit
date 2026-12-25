@@ -33,7 +33,7 @@ const faqs = [
   {
     question: "Posso cancelar quando quiser?",
     answer:
-      "As condições e os prazos de cancelamento ficam escritos antes de você confirmar o pagamento. Se precisar cancelar, fale com nosso atendimento em português: contato@aurumbit.com.",
+      "Sim. Você pode cancelar quando quiser, sem multa e sem burocracia. As condições completas (prazos, reembolso e o que acontece com o acesso) ficam escritas antes de você confirmar o pagamento, e nosso atendimento explica tudo em português: contato@aurumbit.com.",
   },
   {
     question: "Meus dados e os dos meus clientes estão protegidos?",
@@ -44,6 +44,11 @@ const faqs = [
     question: "Roda no meu computador?",
     answer:
       "Sim, se for Windows ou macOS. Cada plano libera um número de computadores: 1 no Base, 3 no Pro e 50 ou mais no Enterprise.",
+  },
+  {
+    question: "Tem teste grátis?",
+    answer:
+      "Ainda não oferecemos teste grátis. Se isso for importante para a sua decisão, fale com a gente — estamos avaliando e queremos entender sua necessidade: contato@aurumbit.com.",
   },
   {
     question: "Se eu trocar de computador, perco a chave?",

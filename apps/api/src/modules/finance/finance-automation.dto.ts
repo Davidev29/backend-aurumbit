@@ -13,7 +13,6 @@ import {
 
 // Automação financeira (despesas via Asaas Bill Payments + receitas via
 // cobrança automática). TS camelCase, fio snake_case via @Expose
-// (padrão Fase 3/4/5). Org sempre via `x-org-id` (guard), nunca no body.
 
 export class CreateExpenseDto {
   @IsString()

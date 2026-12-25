@@ -7,7 +7,6 @@ import { sanitizeAuditMetadata } from './audit-record';
 // Interceptor complementar ao emit explícito do LicensingFlowService.
 // Escopo: rotas FORA de `/v1/licenses` (ex. `POST /v1/access/bonus` →
 // `bonus.grant`, cujo controller é pré-existente e não pode ser editado na
-// Fase 3). Rotas de licenças são ignoradas aqui para não duplicar eventos.
 @Injectable()
 export class AuditInterceptor implements NestInterceptor {
   constructor(private readonly audit: AuditService) {}

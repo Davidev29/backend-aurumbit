@@ -5,6 +5,7 @@ import { Check, CircleX, Copy, FlaskConical, TriangleAlert } from "lucide-react"
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Field, Input } from "@/components/ui/Field";
+import { Disclosure } from "@/components/ui/Disclosure";
 import { Skeleton } from "@/components/ui/skeleton";
 
 /** Segunda etapa: escaneie o QR (ou digite a chave) e confirme o código de 6 dígitos. */
@@ -145,10 +146,11 @@ export default function MfaPage() {
               )}
             </div>
           </div>
-          <details className="manual-key mb-4">
-            <summary className="text-callout text-text1 font-semibold cursor-pointer min-h-[44px] flex items-center focus-ring rounded-sm">
-              Não consegue escanear? Ver a chave manual
-            </summary>
+          <Disclosure
+            className="mb-4"
+            summaryClassName="text-callout"
+            summary="Não consegue escanear? Ver a chave manual"
+          >
             <div className="key-row items-center mt-2 mb-1">
               <Input mono readOnly value={secret ?? "gerando…"} aria-label="Chave manual" />
               <Button
@@ -167,7 +169,7 @@ export default function MfaPage() {
                 {copied ? "Copiado!" : "Copiar"}
               </Button>
             </div>
-          </details>
+          </Disclosure>
           {isMock && (
             <div className="mb-4">
               <Badge tone="warn">

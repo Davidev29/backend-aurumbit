@@ -33,8 +33,6 @@ export class CheckAccessQueryDto {
   @MaxLength(64)
   featureCode!: string;
 
-  // Fase 8: canal requisitado (WEB | DESKTOP). Omitido = sem gating
-  // (legado). Servidor filtra entitlements por ele — UI nunca autoriza sozinha.
   @IsOptional()
   @IsIn(['WEB', 'DESKTOP'])
   channel?: string;
@@ -159,8 +157,6 @@ export class UpsertEntitlementDto {
   @IsString()
   quotaValue?: string;
 
-  // Fase 8: canal denormalizado da feature (WEB | DESKTOP | BOTH).
-  // Omitido = BOTH (legado).
   @IsOptional()
   @IsIn(['WEB', 'DESKTOP', 'BOTH'])
   channel?: string;

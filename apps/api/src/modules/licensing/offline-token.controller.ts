@@ -3,7 +3,6 @@ import { Public } from '../../common/decorators/public.decorator';
 import { OfflineTokenQueryDto } from './dto';
 import { OfflineTokenService } from './offline-token.service';
 
-// Emissão do offline JWT (Fase 3, PROJECT.md §1).
 // GET /v1/licenses/:id/offline-token?device_hash= — exige online + device active.
 // Pública no modo chave (mesmo fundamento do `validate`: sem JWT de usuário no
 // app instalado; `device_hash` HMAC + rate-limit `devicePoll`); no modo conta o

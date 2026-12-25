@@ -91,7 +91,6 @@ export interface IAuthRepository {
   findIdentityByEmailNorm(emailNorm: string): Promise<IdentityRow | null>;
   findIdentityById(id: string): Promise<IdentityRow | null>;
   createIdentity(input: { emailNorm: string; emailDisplay: string; status: string }): Promise<IdentityRow>;
-  // Fase 6 (LGPD): patch admite emailNorm/emailDisplay p/ anonimização
   // (apaga identificadores diretos, mantém o id opaco p/ trilha/auditoria).
   updateIdentity(id: string, patch: Partial<Pick<IdentityRow, 'status' | 'emailNorm' | 'emailDisplay' | 'emailVerifiedAt' | 'failedAttempts' | 'lockedUntil' | 'mfaEnabled'>>): Promise<IdentityRow>;
   /**
@@ -133,7 +132,6 @@ export interface IAuthRepository {
   findVerificationTokenByHash(hash: string): Promise<VerificationRow | null>;
   consumeVerificationToken(id: string): Promise<void>;
   createConsent(input: { identityId: string; type: string; version: string }): Promise<ConsentRow>;
-  // Fase 6 (LGPD export): lista aceites versionados do titular (sem PII além do identityId opaco).
   listConsentsByIdentity(identityId: string): Promise<ConsentRow[]>;
   emitOutbox(input: { eventId: string; aggregate: string; aggregateId: string; type: string; payload: unknown }): Promise<void>;
 }

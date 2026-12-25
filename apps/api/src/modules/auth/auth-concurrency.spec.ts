@@ -419,7 +419,6 @@ describe('D2-4 segredos placeholder não passam na validação', () => {
     expect(() => validateEnv({ ...base, MFA_ENC_KEY: 'TROCAR_MFA_ENC_KEY_GERADA_MIN_64' })).toThrow(/placeholder/);
     expect(() => validateEnv({ ...base, MFA_ENC_KEY: 'curta' })).toThrow(/32 chars/);
     // 64 chars realistas passam o piso de tamanho. Nota: 'x'.repeat(64) é
-    // REJEITADO de propósito — casa com o placeholder /^xxx/i.
     expect(() => validateEnv({ ...base, MFA_ENC_KEY: 'x'.repeat(64) })).toThrow(/placeholder/);
     expect(() => validateEnv({ ...base, MFA_ENC_KEY: '9f3a7c1bd4e280f65a1c9d38e7b04f2615ad93c7e8b120d6f349ac5710be82df' })).not.toThrow();
   });

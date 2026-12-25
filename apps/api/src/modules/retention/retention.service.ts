@@ -2,7 +2,6 @@ import type { PrismaClient } from '@prisma/client';
 import { RetentionMetrics } from './retention.metrics';
 import type { RetentionJobName } from './retention.queues';
 
-// Políticas de retenção (Fase 6, PROJECT.md §4 + LGPD).
 // AUDITORIA FORA DESTE MÓDULO: `AuditAuditEvent` e `AuditSecurityEvent` NUNCA
 // entram nos jobs/policies abaixo (nem em purge real futuro). São append-only;
 // o lifecycle é exclusivo por export/retenção administrativa após 5 anos

@@ -22,6 +22,7 @@ interface ProductModalProps {
 
 export function ProductModal({ product, onClose, isOpen, onPurchase }: ProductModalProps) {
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
+  const [leadEmail, setLeadEmail] = useState("");
 
   // Default elegível: anual → mensal → vitalício. Seleção NÃO dispara compra.
   useEffect(() => {
@@ -106,14 +107,14 @@ export function ProductModal({ product, onClose, isOpen, onPurchase }: ProductMo
 
             {/* Specs em tiles compactos */}
             <section aria-label="Especificações" className="grid grid-cols-3 gap-1.5">
-              <div className="rounded-base border border-line2 bg-bg1/60 px-2 py-2 text-center backdrop-blur-sm">
+              <div className="rounded-base border border-line2 px-2 py-2 text-center backdrop-blur-sm" style={{ background: "color-mix(in srgb, var(--bg-1) 85%, transparent)" }}>
                 <Monitor className="mx-auto mb-1 h-4 w-4 text-accent" aria-hidden="true" />
                 <p className="font-display text-body font-bold leading-none text-text1">
                   {product.machinesAllowed}
                 </p>
                 <p className="mt-0.5 text-caption text-text3">computadores</p>
               </div>
-              <div className="rounded-base border border-line2 bg-bg1/60 px-2 py-2 text-center backdrop-blur-sm">
+              <div className="rounded-base border border-line2 px-2 py-2 text-center backdrop-blur-sm" style={{ background: "color-mix(in srgb, var(--bg-1) 85%, transparent)" }}>
                 {deliveryMode === "HYBRID" ? (
                   <RefreshCw className="mx-auto mb-1 h-4 w-4 text-info" aria-hidden="true" />
                 ) : (
@@ -124,7 +125,7 @@ export function ProductModal({ product, onClose, isOpen, onPurchase }: ProductMo
                 </p>
                 <p className="mt-0.5 text-caption text-text3">{deliveryTile.label}</p>
               </div>
-              <div className="rounded-base border border-line2 bg-bg1/60 px-2 py-2 text-center backdrop-blur-sm">
+              <div className="rounded-base border border-line2 px-2 py-2 text-center backdrop-blur-sm" style={{ background: "color-mix(in srgb, var(--bg-1) 85%, transparent)" }}>
                 <Database className="mx-auto mb-1 h-4 w-4 text-info" aria-hidden="true" />
                 <p className="truncate font-display text-body font-bold leading-none text-text1">
                   {product.category ?? "Geral"}
@@ -201,12 +202,13 @@ export function ProductModal({ product, onClose, isOpen, onPurchase }: ProductMo
                         }
                       }}
                       className={cn(
-                        "flex cursor-pointer items-center justify-between gap-3 rounded-base border-2 bg-bg1/60 px-2.5 py-2 backdrop-blur-sm transition-[border-color,background-color] duration-200",
+                        "flex cursor-pointer items-center justify-between gap-3 rounded-base border-2 px-2.5 py-2 backdrop-blur-sm transition-[border-color,background-color] duration-200",
                         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
                         selected || (isAnnual && !selectedPlan)
                           ? "border-accent bg-accent-soft"
                           : "border-line2 hover:border-accent"
                       )}
+                      style={{ background: "color-mix(in srgb, var(--bg-1) 85%, transparent)" }}
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         <span
@@ -255,7 +257,7 @@ export function ProductModal({ product, onClose, isOpen, onPurchase }: ProductMo
                 {uniqueFeatures.slice(0, 4).map((feature) => (
                   <li
                     key={feature.featureCode}
-                    className="flex items-center gap-1.5 rounded-base border border-line2 bg-bg2/60 px-2.5 py-1.5 backdrop-blur-sm"
+                    className="flex items-center gap-1.5 rounded-base border border-line2 px-2.5 py-1.5 backdrop-blur-sm" style={{ background: "color-mix(in srgb, var(--bg-2) 70%, transparent)" }}
                   >
                     <Check className="h-3.5 w-3.5 flex-shrink-0 text-ok" aria-hidden="true" />
                     <span className="truncate text-caption font-medium text-text1">
@@ -279,8 +281,21 @@ export function ProductModal({ product, onClose, isOpen, onPurchase }: ProductMo
         </div>
         </div>
 
-        {/* Rodapé fixo: total + CTA (compra só aqui, nunca na seleção) */}
-        <div className="mt-3 flex items-center gap-2 border-t border-line2 pt-3">
+        {/* Rodapé fixo: captura + total + CTA */}
+        <div className="mt-3 space-y-2 border-t border-line2 pt-3">
+          <label className="block">
+            <span className="mb-1 block text-caption text-text3">
+              Receber detalhes por e-mail (opcional)
+            </span>
+            <input
+              type="email"
+              value={leadEmail}
+              onChange={(e) => setLeadEmail(e.target.value)}
+              placeholder="seu@email.com"
+              className="w-full rounded-base border border-line2 bg-bg1 px-3 py-2 text-caption text-text1 placeholder:text-text3 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
+            />
+          </label>
+          <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
             <p className="truncate text-caption leading-none text-text3">
               {selectedPlan?.name ?? "Selecione um plano"}
@@ -303,12 +318,33 @@ export function ProductModal({ product, onClose, isOpen, onPurchase }: ProductMo
             <Button
               variant="primary"
               disabled={!selectedPlan}
-              onClick={() => selectedPlan && onPurchase?.(selectedPlan)}
+              onClick={async () => {
+                const email = leadEmail.trim();
+                if (email && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+                  try {
+                    await fetch("/api/support/conversations", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        visitorName: "Lead checkout",
+                        visitorEmail: email,
+                        origin: "landpage",
+                        triage: { topic: "checkout", label: "Interesse em compra" },
+                        firstMessage: `Interesse no plano ${selectedPlan?.name ?? ""} do produto ${product?.name ?? ""}.`,
+                      }),
+                    });
+                  } catch {
+                    /* não bloqueia a compra */
+                  }
+                }
+                if (selectedPlan) onPurchase?.(selectedPlan);
+              }}
             >
               Continuar
             </Button>
           )}
         </div>
+      </div>
       </div>
     </Modal>
   );

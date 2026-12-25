@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthHeaders, upstreamAuthJsonHeaders } from "@/lib/api/upstream";
-import { mockChangePlanPrice } from "@/lib/mocks";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
 
@@ -16,8 +15,6 @@ const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
  * `POST /v1/plans/:id/archive` (`supersededBy` = nova linha) p/ fechar a
  * anterior; recebíveis de contrato fechado nunca mudam no backend.
  * Falha real → 502 UPSTREAM_UNAVAILABLE, nunca stub silencioso (DS §11).
- * TODO(backend pronto): propagação de recebíveis no Nest (hoje só o stub
- * atualiza `amount` + `priceNote` dos sem fatura); agregar `auditId` real.
  */
 export async function POST(req: NextRequest, { params }: { params: { code: string } }) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -140,29 +137,10 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
     }
   }
 
-  try {
-    const result = mockChangePlanPrice(params.code, {
-      billingInterval: body.billingInterval as "MONTH" | "YEAR",
-      newPriceCents: body.newPriceCents as number,
-      effectiveFrom: body.effectiveFrom as string,
-      motivo: body.motivo as string,
-      confirmacao: true,
-    });
-    return NextResponse.json(result, { status: 201 });
-  } catch (err) {
-    const status =
-      typeof (err as { status?: unknown }).status === "number"
-        ? ((err as { status: number }).status as 404 | 409 | 422)
-        : 422;
-    const code =
-      typeof (err as { code?: unknown }).code === "string"
-        ? (err as { code: string }).code
-        : "UNPROCESSABLE";
-    return NextResponse.json(
-      { code, message: (err as Error).message },
-      { status },
-    );
-  }
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }
 
 function newKey(): string {

@@ -393,7 +393,6 @@ export class CreateFeatureDto {
   @IsIn(['BOOLEAN', 'QUOTA', 'LIMIT'])
   kind!: string;
 
-  // Fase 8: canal da capability. Omitido = BOTH (legado, sem gating).
   @IsOptional()
   @IsIn(['WEB', 'DESKTOP', 'BOTH'])
   channel?: string;

@@ -7,7 +7,8 @@ import { BillingExportButton } from "@/components/billing/BillingExportButton";
 import { MaskedJson } from "@/components/billing/MaskedJson";
 import { TraceabilityDrawer } from "@/components/billing/TraceabilityDrawer";
 import { Button } from "@/components/ui/Button";
-import { Field, Input } from "@/components/ui/Field";
+import { Field, Input, Select } from "@/components/ui/Field";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { EmptyState, ErrorState, Pager, Table, Td, Th } from "@/components/ui/table";
 import { RequirePerm } from "@/lib/auth/permissions";
 import { getInvoice, listAuditEvents } from "@/lib/billing";
@@ -25,9 +26,6 @@ import type {
 
 /** Recursos Fase 4 (billing) + Fase 5 (financeiro) — filtro espelha o backend. */
 const RESOURCE_OPTIONS = ["", "invoice", "payment", "subscription", "payable", "receivable", "transaction", "license"];
-
-const SELECT_CLASS =
-  "min-h-[44px] rounded-base border border-line2 bg-bg2 px-3 text-body text-text1 focus-ring";
 
 const LINK_BUTTON_CLASS =
   "inline-flex min-h-[44px] items-center justify-center gap-2 rounded-base border border-line2 bg-bg2 px-4 text-body text-text1 no-underline hover:border-line3 focus-ring";
@@ -191,9 +189,8 @@ function AuditoriaInner() {
           />
         </Field>
         <Field label="Recurso" htmlFor="aud-resource">
-          <select
+          <Select
             id="aud-resource"
-            className={SELECT_CLASS}
             value={resource}
             onChange={(e) => {
               setResource(e.target.value);
@@ -205,7 +202,7 @@ function AuditoriaInner() {
                 {r === "" ? "Todos" : r}
               </option>
             ))}
-          </select>
+          </Select>
         </Field>
         <Field label="CorrelationId" htmlFor="aud-corr">
           <Input
@@ -221,23 +218,21 @@ function AuditoriaInner() {
           />
         </Field>
         <Field label="Período de" htmlFor="aud-from">
-          <Input
+          <DatePicker
             id="aud-from"
-            type="date"
             value={from}
-            onChange={(e) => {
-              setFrom(e.target.value);
+            onChange={(v) => {
+              setFrom(v);
               resetPaging();
             }}
           />
         </Field>
         <Field label="Período até" htmlFor="aud-to">
-          <Input
+          <DatePicker
             id="aud-to"
-            type="date"
             value={to}
-            onChange={(e) => {
-              setTo(e.target.value);
+            onChange={(v) => {
+              setTo(v);
               resetPaging();
             }}
           />

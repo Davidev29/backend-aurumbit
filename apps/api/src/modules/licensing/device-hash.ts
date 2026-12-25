@@ -1,11 +1,9 @@
 import { createHash, createHmac } from 'node:crypto';
 import { computeDeviceHash as canonicalDeviceHash } from './device-hash.util';
 
-// Helpers de device (Fase 3, PROJECT.md §4). Sem I/O.
 //
 // device_hash: fonte única em `device-hash.util.ts` (preimage contratual
 // `${licenseId}.${appInstanceId}` — mudança quebra vínculos). Este arquivo
-// adiciona só máscara IP, label stub e validação (sem duplicar o HMAC).
 
 /** device_hash = HMAC(secret_rotativo, license_id || app_instance_id). Nunca hardware cru. */
 export function computeDeviceHash(secret: string, licenseId: string, appInstanceId: string): string {

@@ -86,7 +86,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const result = await apiRegister(data);
       // Cadastro com upstream NÃO abre sessão: a identidade aguarda
-      // `verify-email`, então `user` só é preenchido no modo stub (dev).
       if (result.ok && result.me && !result.verificationRequired) {
         setUser(result.me);
       }

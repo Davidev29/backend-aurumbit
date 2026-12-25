@@ -6,7 +6,6 @@ import {
 } from './license-keys';
 import { normalizeFeatureSnapshot, snapshotFromRow } from './licenses.service';
 
-// Fase 8 — modelo comercial (lifetime + mapeamento de intervalo + snapshot).
 // Puras, sem I/O (mesmo padrão de license-keys.spec.ts).
 
 describe('calcExpiry lifetime (ONE_TIME → perpétua)', () => {

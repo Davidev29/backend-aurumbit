@@ -20,7 +20,6 @@ export type EvaluateSummary = {
 //
 // Agendamento: cron de 5min da fila em
 // apps/workers/src/queues/licensing.evaluate (jobId determinístico por janela).
-// Este método é o handler do job e também é acionável manualmente via
 // POST /v1/access/admin/evaluate.
 @Injectable()
 export class AccessEvaluatorService {

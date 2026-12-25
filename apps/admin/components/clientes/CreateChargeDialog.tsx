@@ -5,6 +5,7 @@ import { TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Field, Input, Textarea } from "@/components/ui/Field";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { RequirePerm } from "@/lib/auth/permissions";
 
 export interface CreatedCharge {
@@ -109,11 +110,10 @@ export function CreateChargeDialog({
             />
           </Field>
           <Field label="Vencimento" htmlFor="charge-due">
-            <Input
+            <DatePicker
               id="charge-due"
-              type="date"
               value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
+              onChange={setDueDate}
               disabled={pending}
             />
           </Field>

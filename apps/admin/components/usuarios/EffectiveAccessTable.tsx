@@ -1,16 +1,32 @@
+"use client";
+
 import { Badge } from "@/components/ui/Badge";
 import { Table, Td, Th } from "@/components/ui/table";
-import { MOCK_EFFECTIVE_ACCESS, MOCK_USERS } from "@/lib/mocks";
-import { RoleBadge } from "./RoleBadge";
+import { useMe } from "@/lib/auth/permissions";
 
 /**
- * Acesso efetivo por usuário (stub). Fonte real: `RoleGrant`/backend Fase 2+.
- * `finance.read` aparece só com concessão explícita (PROJECT §3).
+ * Acesso efetivo do OPERADOR logado (fonte: `/api/auth/me` → permissões de
+ * staff espelhadas do backend). `finance.read` só aparece por concessão
+ * explícita (PROJECT §3). A tabela lista apenas a identidade real — nada de
+ * usuários fictícios.
  */
 export function EffectiveAccessTable() {
+  const { me, loading, error } = useMe();
+
+  if (loading && !me) {
+    return <p className="text-callout text-text2">Carregando acesso efetivo…</p>;
+  }
+  if (error || !me) {
+    return (
+      <p className="text-callout text-danger" role="alert">
+        {error ?? "Não foi possível carregar a identidade."}
+      </p>
+    );
+  }
+
   return (
     <Table
-      caption="Acesso efetivo por usuário"
+      caption="Acesso efetivo do operador"
       head={
         <>
           <Th>Usuário</Th>
@@ -19,30 +35,28 @@ export function EffectiveAccessTable() {
         </>
       }
     >
-      {MOCK_USERS.map((u) => (
-        <tr key={u.id}>
-          <Td>
-            {u.name}
-            <span className="block text-callout text-text2">{u.email}</span>
-          </Td>
-          <Td>
-            <RoleBadge role={u.role} />
-          </Td>
-          <Td>
-            {(MOCK_EFFECTIVE_ACCESS[u.id] ?? []).length === 0 ? (
-              <span className="text-callout text-text2">nenhuma</span>
-            ) : (
-              <span className="inline-flex flex-wrap gap-1">
-                {(MOCK_EFFECTIVE_ACCESS[u.id] ?? []).map((p) => (
-                  <Badge key={p} tone="neutral">
-                    <span className="font-mono tnum text-[0.85em]">{p}</span>
-                  </Badge>
-                ))}
-              </span>
-            )}
-          </Td>
-        </tr>
-      ))}
+      <tr>
+        <Td>
+          {me.name}
+          <span className="block text-callout text-text2">{me.email}</span>
+        </Td>
+        <Td>
+          <Badge tone="neutral">STAFF</Badge>
+        </Td>
+        <Td>
+          {me.permissions.length === 0 ? (
+            <span className="text-callout text-text2">nenhuma</span>
+          ) : (
+            <span className="inline-flex flex-wrap gap-1">
+              {me.permissions.map((p) => (
+                <Badge key={p} tone="neutral">
+                  <span className="font-mono tnum text-[0.85em]">{p}</span>
+                </Badge>
+              ))}
+            </span>
+          )}
+        </Td>
+      </tr>
     </Table>
   );
 }

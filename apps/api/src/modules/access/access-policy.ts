@@ -60,7 +60,6 @@ export function evaluateCheck(
   if (eligible.length === 0) {
     return { allow: false, degraded: false, reason: candidates.length > 0 ? 'REVOKED' : 'NOT_FOUND' };
   }
-  // Fase 8: gating por canal. BOTH serve aos dois; canal ausente no legado = BOTH.
   // Candidato de outro canal nunca autoriza — nega com CHANNEL_MISMATCH
   // (distinto de NOT_FOUND: o direito existe, mas não neste canal).
   const inChannel = channel

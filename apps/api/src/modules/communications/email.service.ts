@@ -3,7 +3,6 @@ import { PrismaService } from '../../common/prisma/prisma.service';
 import { maskEmail, recipientHash } from './email-address';
 import { getTemplate } from './email-templates';
 
-// Serviço de persistência do domínio communications (Fase 4).
 // Persistência SQLite via Prisma (`CommunicationsEmailMessage`).
 // Idempotência (PROJECT.md §5): `eventId` UNIQUE — replay do mesmo evento
 // retorna a linha existente sem reenviar.

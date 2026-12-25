@@ -3,7 +3,6 @@ import { SEND_MAX_ATTEMPTS, dlqJobId } from './comm.queues';
 import type { EmailRowStatus } from './email.service';
 import { renderTemplate } from './email-templates';
 
-// EmailSenderWorker — handler puro da fila `comm.email.send` (Fase 4).
 // - `jobId = eventId` na produção (ver comm.queues `sendJobOptions`).
 // - Idempotência em 2 camadas: upsert `eventId ON CONFLICT DO NOTHING`
 //   (replay retorna `duplicate` SEM reenviar) + `idempotencyKey=eventId`
@@ -131,7 +130,6 @@ export async function handleEmailSendJob(job: EmailSendJobRef, deps: EmailSender
       html: rendered.html,
       text: rendered.text,
       idempotencyKey: data.eventId,
-      // Fase 6: correlationId viaja como tag Resend (visível nos webhooks);
       // idempotência continua sendo SÓ o eventId.
       ...(typeof data.correlationId === 'string' && data.correlationId.length > 0
         ? { tags: [{ name: 'correlationId', value: data.correlationId }] }

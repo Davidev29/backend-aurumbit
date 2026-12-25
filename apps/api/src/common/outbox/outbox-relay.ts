@@ -1,4 +1,3 @@
-// Relay Outbox → fila durável por domínio (Fase 4, PROJECT.md §5).
 // Porta de leitura + fila injetáveis:
 // - `RelayOutboxStore` lê um lote de eventos não publicados e marca publicados
 //   (implementado com Prisma em `prismaOutboxStore`).
@@ -124,7 +123,6 @@ export function envelopeOf(row: OutboxClaimRow): Record<string, unknown> {
     topic: row.type,
     version: 1,
     occurredAt: row.occurredAt,
-    // Fase 6: propaga correlação quando a linha a carrega.
     ...(typeof row.correlationId === 'string' && row.correlationId.length > 0
       ? { correlationId: row.correlationId }
       : {}),

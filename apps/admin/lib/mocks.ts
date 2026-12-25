@@ -58,7 +58,6 @@ export const MOCK_ME_ADMIN: MeResponse = {
   mfaRequired: true,
   mfaVerified: true,
   organizationId: "org-acme",
-  // TODO(backend pronto): RBAC real — `product.manage` concedido só a admin/owner.
   permissions: ["customer.read", "user.read", "license.read", "license.adjust", "bonus.grant", "finance.read", "finance.manage", "billing.read", "billing.manage", "product.manage", "support.manage"],
 };
 
@@ -210,7 +209,6 @@ export const MOCK_USERS: AdminUser[] = [
 
 /** Acesso efetivo exibido na tabela stub (fonte real: backend Fase 2+). */
 export const MOCK_EFFECTIVE_ACCESS: Record<string, string[]> = {
-  // TODO(backend pronto): RBAC real — manager/member NÃO recebem `product.manage`.
   "u-admin-1": ["customer.read", "user.read", "license.read", "license.adjust", "bonus.grant", "finance.read", "finance.manage", "billing.read", "billing.manage", "product.manage", "support.manage"],
   "u-manager-1": ["customer.read", "user.read", "license.read", "billing.read", "support.manage"],
   "u-fin-1": ["finance.read", "billing.read"],
@@ -219,7 +217,6 @@ export const MOCK_EFFECTIVE_ACCESS: Record<string, string[]> = {
 
 export function mockCustomerPage(q: string, cursor: string | null): Page<CustomerSummary> {
   const filtered = CUSTOMERS.filter((c) => c.name.toLowerCase().includes(q.toLowerCase()));
-  // Cursor stub: página única; `nextCursor` null indica fim (contrato Page).
   void cursor;
   return { data: filtered, meta: { nextCursor: null, limit: 20 } };
 }
@@ -577,7 +574,6 @@ const AUDIT_EVENTS: AuditEventView[] = [
     occurredAt: "2026-10-09T11:00:00.000Z",
     metadataMasked: { licenseId: "lic-001", motivo: "Suporte: reinstalação do cliente" },
   },
-  // Fase 5 — eventos financeiros (elo receivable/transaction → audit).
   {
     id: "aud-fin-001",
     actor: "admin@aurum.test",
@@ -1020,7 +1016,6 @@ export function mockFinanceSummary(): FinanceSummary {
     inadimplente: round2(inadimplente),
     taxaInadimplencia: aReceber > 0 ? round2(inadimplente / (aReceber + prev(RECEIVABLES, ["RECEBIDO"]))) : 0,
     currency: "BRL",
-    // Stub sem reconciliação Asaas/hourly — snapshot pode estar desatualizado.
     isStale: true,
     staleReason: "Snapshot de demonstração — reconciliação Asaas pendente (stub Fase 5).",
     asOf: new Date().toISOString(),
@@ -1176,7 +1171,6 @@ const DLQ_QUEUES: DlqQueueStub[] = [
 export function mockDlqOverview(): { queues: DlqQueueStub[]; isStale: boolean; staleReason: string; asOf: string } {
   return {
     queues: DLQ_QUEUES,
-    // Stub sem worker real — profundidade pode estar desatualizada.
     isStale: true,
     staleReason: "Snapshot de demonstração — sem worker DLQ real (stub Fase 6).",
     asOf: new Date().toISOString(),
@@ -1282,7 +1276,6 @@ export function mockCreateProduct(req: CreateProductRequest): ProductView {
   const ts = Date.now();
   const base = slugifyBase(req.name);
   const suffix = ts.toString(36).slice(-4);
-  // Plataformas/entrega são gravadas no stub também: sem elas o produto
   // criado em sessão voltaria sem o dado que a tela acabou de coletar.
   const platforms = normalizePlatformIds(req.platforms ?? []);
   const deliveryMode = req.deliveryMode === "HYBRID" ? "HYBRID" : "OFFLINE";
@@ -1327,8 +1320,6 @@ export function mockCreateProduct(req: CreateProductRequest): ProductView {
     id: `img-${id}-${i}`,
     name: g.name,
     size: g.size,
-    // Stub: preview só em sessão via FileReader na UI; nunca persiste.
-    // TODO(backend pronto): upload p/ object storage + CDN.
     previewUrl: null,
     sessao: true as const,
   }));
@@ -1482,8 +1473,6 @@ export function mockLicenseHistory(ref?: string): LicenseHistoryEntry[] {
   const extra = MOCK_LICENSE_HISTORY_EXTRA.filter(
     (e) => e.licenseId === ref || e.replacedBy === ref,
   );
-  // TODO(backend pronto): filtro por titular real (customerId → licenças do
-  // cliente). Stub: `cus-001` detém lic-001/lic-002; demais refs agregam.
   if (!ref || ref === "all" || ref === "cus-001") return [...base, ...MOCK_LICENSE_HISTORY_EXTRA];
   if (ref.startsWith("cus-")) return [...extra];
   return [...base.filter((b) => b.licenseId === ref), ...extra];
@@ -1633,7 +1622,6 @@ export function mockProductLicenses(
         id: lic.id,
         // `LicenseOrigin` (BONUS|CONTRACT|SUBSCRIPTION|LICENSE) é a origem do
         // ENTITLEMENT, não o `ownerType` (CUSTOMER|ORGANIZATION|PROMO). O
-        // fixture `LICENSES` é indexado por cliente → todos os titulares são
         // CUSTOMER; as linhas sintéticas abaixo é que cobrem PROMO/PROMO.
         ownerType: "CUSTOMER",
         ownerId: customerId,
@@ -1725,7 +1713,6 @@ export function mockProductLicenses(
     });
   }
 
-  // Filtro no stub espelha o `statusSqlPredicate` upstream: `grace`/`expired`
   // são DERIVADOS do relógio, então o status gravado já vem resolvido aqui.
   const filtered = status ? all.filter((l) => String(l.status) === status) : all;
   const items = filtered.slice(offset, offset + limit);

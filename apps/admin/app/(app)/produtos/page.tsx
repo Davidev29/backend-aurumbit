@@ -67,7 +67,6 @@ export default function ProdutosPage() {
     };
   }, [debounced, nonce]);
 
-  // Criados em sessão (stub até a camada listar o backend) entram primeiro.
   const q = debounced.trim().toLowerCase();
   const rows: ProductView[] = [
     ...created.filter((p) => `${p.name} ${p.code} ${p.slug}`.toLowerCase().includes(q)),

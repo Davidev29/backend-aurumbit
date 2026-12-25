@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Field, Input, Textarea } from "@/components/ui/Field";
+import { DatePicker } from "@/components/ui/DatePicker";
+import { Checkbox } from "@/components/ui/Choice";
 import { RequirePerm } from "@/lib/auth/permissions";
 import { createExpense, type CreateExpenseResult } from "@/lib/finance";
 import { useToast } from "@/lib/toast";
@@ -176,18 +178,17 @@ export function ExpenseDialog({ onClose, onDone }: { onClose: () => void; onDone
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Vencimento" htmlFor="exp-due">
-                <Input id="exp-due" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+                <DatePicker id="exp-due" value={dueDate} onChange={setDueDate} />
               </Field>
               <Field
                 label="Pagar em (opcional)"
                 htmlFor="exp-schedule"
                 hint="Vazio = no vencimento. Vencido paga na hora (regra Asaas)."
               >
-                <Input
+                <DatePicker
                   id="exp-schedule"
-                  type="date"
                   value={scheduleDate}
-                  onChange={(e) => setScheduleDate(e.target.value)}
+                  onChange={setScheduleDate}
                 />
               </Field>
             </div>
@@ -217,17 +218,12 @@ export function ExpenseDialog({ onClose, onDone }: { onClose: () => void; onDone
               />
             </Field>
             <div>
-              <label htmlFor="exp-asaas" className="flex gap-2 items-center text-body text-text1">
-                <input
-                  id="exp-asaas"
-                  type="checkbox"
-                  checked={payViaAsaas}
-                  onChange={(e) => setPayViaAsaas(e.target.checked)}
-                  className="w-5 h-5 shrink-0"
-                  style={{ accentColor: "var(--accent)" }}
-                />
-                Pagar via Asaas quando suportado (47/48; 44 segue manual)
-              </label>
+              <Checkbox
+                id="exp-asaas"
+                checked={payViaAsaas}
+                onChange={setPayViaAsaas}
+                label="Pagar via Asaas quando suportado (47/48; 44 segue manual)"
+              />
             </div>
           </form>
         )}

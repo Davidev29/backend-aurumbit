@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Field, Input } from "@/components/ui/Field";
+import { Field, Input, Select } from "@/components/ui/Field";
+import { DatePicker } from "@/components/ui/DatePicker";
 import { Pager, Table, Td, Th } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/feedback/EmptyState";
@@ -33,9 +34,6 @@ const STATUS_OPTIONS: Array<{ value: "" | InvoiceStatus; label: string }> = [
   { value: "REFUNDED", label: "Estornada" },
   { value: "CANCELLED", label: "Cancelada" },
 ];
-
-const SELECT_CLASS =
-  "w-full min-h-[44px] px-3 rounded-base text-body text-text1 bg-bg2 border border-line2 focus-ring";
 
 /**
  * Cobranças (Fase 4 —REQUIREMENTS §3).
@@ -134,9 +132,8 @@ export default function CobrancasPage() {
           </div>
           <div className="min-w-[12rem]">
             <Field label="Estado" htmlFor="cob-status">
-              <select
+              <Select
                 id="cob-status"
-                className={SELECT_CLASS}
                 value={status}
                 onChange={(e) => {
                   setStatus(e.target.value as "" | InvoiceStatus);
@@ -148,17 +145,16 @@ export default function CobrancasPage() {
                     {o.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </Field>
           </div>
           <div className="min-w-[12rem]">
             <Field label="Vencimento de" htmlFor="cob-from">
-              <Input
+              <DatePicker
                 id="cob-from"
-                type="date"
                 value={dueFrom}
-                onChange={(e) => {
-                  setDueFrom(e.target.value);
+                onChange={(v) => {
+                  setDueFrom(v);
                   resetPaging();
                 }}
               />
@@ -166,12 +162,11 @@ export default function CobrancasPage() {
           </div>
           <div className="min-w-[12rem]">
             <Field label="Vencimento até" htmlFor="cob-to">
-              <Input
+              <DatePicker
                 id="cob-to"
-                type="date"
                 value={dueTo}
-                onChange={(e) => {
-                  setDueTo(e.target.value);
+                onChange={(v) => {
+                  setDueTo(v);
                   resetPaging();
                 }}
               />

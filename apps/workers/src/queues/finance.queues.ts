@@ -1,4 +1,3 @@
-// Filas do domínio finance (Fase 5). Convenções PROJECT.md §5:
 // - `finance.sync`: `jobId = eventId` (envelope do outbox billing).
 // - `finance.projection.compute`: `jobId = scope:ref:hash` (dedupe da fila;
 //   polling do 202 `GET /v1/finance/projections/jobs/:jobId`).
@@ -6,7 +5,6 @@
 // - Workers nunca escrevem PG direto: aplicam via endpoints internos da
 //   API (mesmo padrão `billing.apply.ts`).
 // Este módulo só define nomes, opções e schemas (sem I/O). Abriga as filas
-// de AMBOS os workstreams Fase 5 (sync billing→finance + projeções) para
 // não duplicar o módulo do domínio.
 
 import { z } from 'zod';

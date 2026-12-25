@@ -1,4 +1,3 @@
-// Sync Licensing → Access (Fase 3). Consumidor idempotente de `licensing.*.v1`.
 // - Dedupe primeiro: cria o evento em `AccessOutboxEvent` com
 //   eventId=envelope.eventId (UNIQUE). Replay → { duplicate: true },
 //   sem reescrever entitlement nem reemitir.

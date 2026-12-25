@@ -1,4 +1,3 @@
-// Registro DLQ lado API (Fase 6, aditivo — sem duplicar filas).
 // Os workers já têm `moveToDlq` por domínio (email-sender, billing.apply,
 // finance.sync, licensing.sync) com retry 5x + DLQ `*.dlq` e `jobId=eventId`.
 // Este módulo é o registro consultável + replay manual:

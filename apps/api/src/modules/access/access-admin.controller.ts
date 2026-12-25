@@ -16,7 +16,6 @@ import {
 
 // Superfície administrativa do acesso (RBAC real via JWT).
 // Requer role `STAFF_ADMIN` no JWT; escritas exigem MFA step-up (@RequireMfa).
-// Provisionamento de Entitlements por pagamento entra na Fase 4 (Billing).
 @Controller('access')
 @UseGuards(RolesGuard)
 export class AccessAdminController {

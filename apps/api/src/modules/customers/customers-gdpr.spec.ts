@@ -1,7 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { CustomersService } from './customers.service';
 
-// Fase 6 — GDPR no domínio customers (export JSON + anonymize).
 // - anonymize nega 409 quando o perfil está ACTIVE com vigência em curso
 //   (fonte da regra de vigência; o runbook orienta customers→auth).
 // - sucesso: apaga nome/e-mail/vigência, marca CANCELLED, remove memberships,

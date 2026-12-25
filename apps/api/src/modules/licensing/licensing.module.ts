@@ -16,7 +16,6 @@ import { PromotionsController } from './promotions.controller';
 import { PromotionsService } from './promotions.service';
 import { RevealRateLimitGuard } from './reveal.guard';
 
-// Fase 3 — Licensing core (emissão/renovação/suspensão/revogação/reveal).
 // Persistência: PrismaService/SQLite (schema único, PrismaModule global);
 // sem pool próprio e sem acesso a outros domínios.
 // Devices + offline-token registrados aqui (rotas sem conflito com o core).

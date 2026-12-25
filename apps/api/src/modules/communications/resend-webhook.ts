@@ -1,6 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-// Webhook Resend — verificação Svix + parse defensivo (Fase 4).
 // Espelha `libs/resend-adapter` (cópia local: apps/api compila com rootDir
 // próprio e não importa os pacotes — mesmo padrão de licensing).
 // Divergência intencional: nenhuma — manter 1:1 com o adapter.

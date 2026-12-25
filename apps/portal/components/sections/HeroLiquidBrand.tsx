@@ -46,7 +46,7 @@ export const HERO_WORDS = [
   "Resultados",
 ] as const;
 
-const H1_TEXT = "Sistemas que colocam sua empresa no padrão.";
+const H1_TEXT = "Programas prontos para a sua empresa";
 const TYPE_MS = 80;
 const TYPE_HOLD_MS = 2400;
 const DEL_MS = 32;
@@ -149,7 +149,7 @@ export function HeroLiquidBrand() {
     if (reduce || uni != null) setBooted(true);
   }, [reduce, uni]);
   React.useEffect(() => {
-    const t = window.setTimeout(() => setBooted(true), 2500);
+    const t = window.setTimeout(() => setBooted(true), 1500);
     return () => window.clearTimeout(t);
   }, []);
 
@@ -185,17 +185,17 @@ export function HeroLiquidBrand() {
               />
             </div>
             <div className="hero-liquid-copy">
-              <p className="hero-brand-eyebrow">Software sob medida + IA aplicada ao seu negócio</p>
+              <p className="hero-brand-eyebrow">Funciona mesmo sem internet</p>
               <TypedWords words={HERO_WORDS} />
               <h1 className="hero-brand-h1">
-                Sistemas que colocam
+                Programas prontos para
                 <br />
-                sua empresa <span className="text-accent">no padrão.</span>
+                <span className="text-accent">a sua empresa</span>
               </h1>
               <p className="hero-brand-body">
-                Desenvolvemos sistemas, painéis, integrações e automações com a tecnologia certa
-                para cada caso — e treinamos agentes de IA especialistas no seu setor, conectados
-                direto à base da sua empresa.
+                Você paga com Pix, boleto ou cartão, recebe a chave logo após o
+                pagamento e instala nos computadores da sua empresa. Sem técnico,
+                sem complicação e com ajuda em português.
               </p>
               <div className="hero-brand-ctas">
                 <a
@@ -203,15 +203,15 @@ export function HeroLiquidBrand() {
                   href="#produtos"
                   onClick={go("#produtos")}
                 >
-                  Ver sistemas e serviços
+                  Ver planos e preços
                   <ArrowRight className="h-5 w-5" aria-hidden="true" />
                 </a>
                 <a
                   className="inline-flex min-h-[48px] items-center gap-2 rounded-base border border-line2 px-6 text-body font-medium text-text1 transition-[background-color,border-color,color] duration-150 hover:bg-bg2 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                  href="#ia-especialistas"
-                  onClick={go("#ia-especialistas")}
+                  href="#como-funciona"
+                  onClick={go("#como-funciona")}
                 >
-                  Criar meu agente IA
+                  Como funciona
                   <ArrowRight className="h-5 w-5" aria-hidden="true" />
                 </a>
               </div>
@@ -259,14 +259,10 @@ export function HeroLiquidBrand() {
                 draggable={false}
               />
             )}
-            <p className="aurum-hint" aria-hidden="true">
-              <span className="aurum-hint-dot" />
-              passe o cursor pela logo
-            </p>
           </div>
 
           <div className="hero-liquid-copy">
-            <p className="hero-brand-eyebrow">Software sob medida + IA aplicada ao seu negócio</p>
+            <p className="hero-brand-eyebrow">Funciona mesmo sem internet</p>
 
             {/* Palavra: typing e líquido numa interação só.
                 O palco desenha o prefixo atual; o sizer invisível (mesma
@@ -298,9 +294,9 @@ export function HeroLiquidBrand() {
             <h1 className="sr-only">{H1_TEXT}</h1>
             <div className="liquid-h1-wrap" data-ready={h1Src ? "1" : undefined}>
               <p className="hero-brand-h1 liquid-h1-fallback" aria-hidden="true">
-                Sistemas que colocam
+                Programas prontos para
                 <br />
-                sua empresa <span className="text-accent">no padrão.</span>
+                <span className="text-accent">a sua empresa</span>
               </p>
               {h1Src ? (
                 <LiquidMarkStage
@@ -316,9 +312,9 @@ export function HeroLiquidBrand() {
             </div>
 
             <p className="hero-brand-body">
-              Desenvolvemos sistemas, painéis, integrações e automações com a tecnologia certa
-              para cada caso — e treinamos agentes de IA especialistas no seu setor, conectados
-              direto à base da sua empresa.
+              Você paga com Pix, boleto ou cartão, recebe a chave logo após o
+              pagamento e instala nos computadores da sua empresa. Sem técnico,
+              sem complicação e com ajuda em português.
             </p>
             <div className="hero-brand-ctas">
               <a
@@ -326,15 +322,15 @@ export function HeroLiquidBrand() {
                 href="#produtos"
                 onClick={go("#produtos")}
               >
-                Ver sistemas e serviços
+                Ver planos e preços
                 <ArrowRight className="h-5 w-5" aria-hidden="true" />
               </a>
               <a
                 className="inline-flex min-h-[48px] items-center gap-2 rounded-base border border-line2 px-6 text-body font-medium text-text1 transition-[background-color,border-color,color] duration-150 hover:bg-bg2 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                href="#ia-especialistas"
-                onClick={go("#ia-especialistas")}
+                href="#como-funciona"
+                onClick={go("#como-funciona")}
               >
-                Criar meu agente IA
+                Como funciona
                 <ArrowRight className="h-5 w-5" aria-hidden="true" />
               </a>
             </div>

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import type { Period } from "@/lib/types";
-import { apiUrlFor, requireOrgId, upstreamAuthHeaders, upstreamRequiredOr502 } from "@/lib/api/upstream";
+import { apiUrlFor, orgIdFrom, requireOrgId, upstreamAuthHeaders, upstreamRequiredOr502 } from "@/lib/api/upstream";
 
 const API_INTERNAL_URL = apiUrlFor("finance");
 const PERIODS: Period[] = ["week", "month", "year"];
@@ -9,7 +9,7 @@ const PERIODS: Period[] = ["week", "month", "year"];
 export async function GET(req: NextRequest) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
   const q = req.nextUrl.searchParams;
-  const orgId = req.headers.get("x-org-id") ?? "";
+  const orgId = orgIdFrom(req);
 
   // financeiro é org-scoped: x-org-id obrigatório.
   const orgErr = requireOrgId(orgId);

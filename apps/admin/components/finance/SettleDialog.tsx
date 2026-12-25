@@ -7,6 +7,7 @@ import { settlePayable, settleReceivable } from "@/lib/finance";
 import { useToast } from "@/lib/toast";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { Checkbox } from "@/components/ui/Choice";
 import { Field, Input } from "@/components/ui/Field";
 import { formatBRL } from "@/lib/format";
 
@@ -39,7 +40,6 @@ export function SettleDialog({
   const [error, setError] = useState<string | null>(null);
   // 422 `ACCOUNT_REQUIRED`: o backend (modo real) exige `account_id` no settle.
   // Seletor revelado só nesse caso; repassado de forma forward-compatible
-  // (o BFF atual ignora campos extras no stub e repassa o corpo no modo real).
   const [needsAccount, setNeedsAccount] = useState(false);
   const [accountId, setAccountId] = useState("");
   const { notify } = useToast();
@@ -135,20 +135,12 @@ export function SettleDialog({
             </Field>
           )}
           <div>
-            <label
-              htmlFor={`${fieldId}-confirm`}
-              className="flex gap-2 items-center text-body text-text1"
-            >
-              <input
-                id={`${fieldId}-confirm`}
-                type="checkbox"
-                checked={confirmed}
-                onChange={(e) => setConfirmed(e.target.checked)}
-                className="w-5 h-5 shrink-0"
-                style={{ accentColor: "var(--accent)" }}
-              />
-              Confirmo e entendo que é auditado
-            </label>
+            <Checkbox
+              id={`${fieldId}-confirm`}
+              checked={confirmed}
+              onChange={setConfirmed}
+              label="Confirmo e entendo que é auditado"
+            />
           </div>
         </form>
       </Dialog>

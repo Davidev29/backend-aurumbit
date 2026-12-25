@@ -434,6 +434,8 @@ export interface ProductImage {
   id: string;
   name: string;
   size: number;
+  /** MIME da mídia (`image/*` ou `video/*`) quando conhecido. */
+  mime?: string;
   previewUrl: string | null;
   sessao: boolean;
 }

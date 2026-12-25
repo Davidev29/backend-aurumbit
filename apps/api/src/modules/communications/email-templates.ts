@@ -14,7 +14,6 @@ import { subscriptionCancelledTemplate } from './templates/subscription-cancelle
 import { verifyEmailTemplate } from './templates/verify-email';
 import type { EmailTemplateDef, RenderedEmail, TemplateVars } from './templates/template.types';
 
-// Registry de templates — Fase 4 (PROJECT.md §6, REQUIREMENTS.md §4).
 // Escopo real v1: exatamente os 14 abaixo (`template + template_version`
 // persistidos em `EmailMessage`). Versão default e única suportada: `v1`.
 

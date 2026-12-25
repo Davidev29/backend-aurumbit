@@ -1,7 +1,6 @@
 import { ConflictException, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 
-// Token de injeção do repositório de licenças (Fase 3: memória; Fase 4:
 // adaptador PG sobre `licensing.licenses` + `license_devices` com
 // `SELECT ... FOR UPDATE` no link — ver RUNBOOK).
 export const LICENSE_STORE = 'LICENSE_STORE';
@@ -18,7 +17,6 @@ export interface LicenseRecord {
   id: string;
   ownerId: string;
   // Rótulo de exibição do titular (UI sem lookup cross-schema). Coluna PG
-  // futura: `owner_label` (adaptador Fase 4) — hoje só in-memory.
   ownerLabel: string | null;
   productId: string;
   planId: string | null;
@@ -47,7 +45,6 @@ export interface LicenseStore {
   listByProduct(productId: string): LicenseRecord[];
 }
 
-// In-memory p/ Fase 3 + e2e sem PG. Operações são síncronas no mesmo
 // processo (sem condição de corrida); o adaptador PG deverá serializar o
 // link por licença (`FOR UPDATE`) para não estourar o limite sob concorrência.
 @Injectable()

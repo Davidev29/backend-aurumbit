@@ -3,15 +3,12 @@ import { Injectable } from '@nestjs/common';
 // Cache do check-access (TTL 60s), 100% em memória do processo.
 // Cache por processo: nunca foi
 // fonte definitiva, só acelerador. Invalidação por TTL em cada processo.
-// TODO(Fase 4/Eventos): invalidar por chave no provisionamento/revogação
 // (outbox access.* → relay), em vez de depender só do TTL.
 @Injectable()
 export class CheckAccessCacheService {
   private readonly ttlSec = 60;
   private readonly memory = new Map<string, { value: string; exp: number }>();
 
-  // Fase 8: channel na chave — sem isso, um ALLOW cacheado no canal
-  // DESKTOP vazaria para o canal WEB (e vice-versa). Omitido = legado v1.
   static key(
     ownerType: string,
     ownerId: string,

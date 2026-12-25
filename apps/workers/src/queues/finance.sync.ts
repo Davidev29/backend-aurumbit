@@ -1,4 +1,3 @@
-// Consumidor `finance.sync` (sync billing→finance, Fase 5).
 // - `jobId = eventId` na produção (ver finance.queues financeSyncJobOptions).
 // - Envelope inválido → DLQ direto (poison; retry não ajuda).
 // - Aplica via `POST /v1/finance/internal/sync` com o envelope completo

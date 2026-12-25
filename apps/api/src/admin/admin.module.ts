@@ -6,7 +6,6 @@ import { STAFF_DIRECTORY, StaffGuard } from '../common/guards/staff.guard';
 import { PrismaService } from '../common/prisma/prisma.service';
 import type { StaffDirectory } from '../common/guards/staff.guard';
 
-// Fase 6 (aditivo): agrupa endpoints administrativos (`/admin/*`, admin-only).
 // O funil de clientes (`/admin/customers`) usa o PrismaService global e o
 // diretório de staff (resolução de e-mail p/ a allowlist).
 

@@ -1,4 +1,3 @@
-// Filas do domínio communications (Fase 4, PROJECT.md §5).
 // - `jobId = eventId` em toda produção (dedupe da fila).
 // - Retry exponencial 5x + DLQ `comm.email.dlq` (replay manual posterior
 //   preserva o eventId). Wiring no boot (apps/workers) é do workstream de

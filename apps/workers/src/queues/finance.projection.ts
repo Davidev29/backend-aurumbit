@@ -1,4 +1,3 @@
-// Consumidor `finance.projection.compute` + ticker de invalidação (Fase 5).
 // - Fila `finance.projection.compute` (lado API/produtor em
 //   `apps/api/src/modules/finance/projections.queue.ts`): `jobId =
 //   scope:ref:hash` na produção (dedupe da fila; polling do 202 por jobId).

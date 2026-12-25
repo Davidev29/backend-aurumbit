@@ -1,10 +1,11 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Reveal } from "@/components/motion";
+import { Reveal, AiFlowBackdrop } from "@/components/motion";
 import { cn } from "@/lib/utils";
 import { scrollToSelector } from "@/lib/scroll";
 import { Button, GoldIcon, SectionHeading } from "@/components/ui";
+import { LeadForm } from "@/components/leads/LeadForm";
 import {
   Database,
   BrainCircuit,
@@ -114,9 +115,10 @@ export function AiAgentsSection() {
       className="section-py relative overflow-hidden bg-bg1"
       aria-labelledby="ai-title"
     >
-      {/* fundo: glow + grade */}
+      {/* fundo: glow + grade + blocos de dados sendo treinados */}
       <div className="pointer-events-none absolute left-1/2 top-0 h-[700px] w-[900px] -translate-x-1/2 rounded-full bg-gradient-gold-radial opacity-25 blur-3xl" aria-hidden="true" />
       <div className="bg-grid-gold pointer-events-none absolute inset-0 opacity-40 [mask-image:radial-gradient(ellipse_70%_55%_at_50%_30%,black_20%,transparent_75%)]" aria-hidden="true" />
+      <AiFlowBackdrop />
 
       <div className="container-portal relative">
         <SectionHeading
@@ -208,6 +210,31 @@ export function AiAgentsSection() {
           ))}
         </div>
 
+        {/* Casos de uso (genéricos, honestos) */}
+        <Reveal variant="slide-up" delay={0.1}>
+          <div className="mx-auto mb-10 max-w-5xl">
+            <p className="mb-4 text-center font-mono text-caption text-accent">
+              Exemplos do que um agente pode fazer
+            </p>
+            <ul className="grid gap-3 sm:grid-cols-3" role="list">
+              {[
+                { title: "Atendimento", text: "Responde perguntas frequentes com base no seu catálogo e histórico do cliente." },
+                { title: "Vendas", text: "Sugere produtos, monta propostas e acompanha o funil dentro do seu processo." },
+                { title: "Operação", text: "Executa checklists, cobra prazos e alerta sobre exceções automaticamente." },
+              ].map((uc) => (
+                <li
+                  key={uc.title}
+                  className="rounded-base border border-line2 bg-bg1/80 p-4 backdrop-blur-sm"
+                  style={{ background: "color-mix(in srgb, var(--bg-1) 85%, transparent)" }}
+                >
+                  <h3 className="font-display text-body font-semibold text-text1">{uc.title}</h3>
+                  <p className="mt-1 text-caption leading-relaxed text-text2">{uc.text}</p>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </Reveal>
+
         {/* CTA */}
         <Reveal variant="slide-up" delay={0.15}>
           <div className="mx-auto mt-14 max-w-4xl text-center">
@@ -218,17 +245,21 @@ export function AiAgentsSection() {
               Conte como sua empresa opera hoje — mapeamos a base, desenhamos o
               agente e colocamos a primeira versão no ar com você.
             </p>
-            <div className="flex flex-col items-center justify-center gap-3 sm:flex-row">
-              <a
-                href="mailto:contato@aurumbit.com?subject=Agente%20IA%20especialista%20para%20minha%20empresa"
-                className="btn-primary inline-flex min-h-[52px] items-center justify-center gap-2 rounded-base px-6 py-3 text-headline font-bold shadow-glow-sm transition-[box-shadow,transform] duration-150 ease-out hover:shadow-glow focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-accent/30 active:scale-[0.98]"
-              >
-                Falar sobre meu agente IA
-                <ArrowRight className="h-5 w-5" aria-hidden="true" />
-              </a>
-              <Button variant="outline" size="lg" onClick={() => scrollTo("#servicos")}>
-                Ver serviços sob medida
-              </Button>
+            <div className="mx-auto mt-6 max-w-3xl">
+              <LeadForm
+                title="Falar sobre meu agente IA"
+                subtitle="Conte como sua empresa opera hoje — mapeamos a base e desenhamos o agente."
+                defaultMessage="Tenho interesse em um agente de IA especialista para minha empresa."
+                triageTopic="ia-agentes"
+                triageLabel="Agente IA especialista"
+                submitLabel="Falar sobre meu agente IA"
+                compact
+              />
+              <div className="mt-4 flex justify-center">
+                <Button variant="outline" size="lg" onClick={() => scrollTo("#servicos")}>
+                  Ver soluções sob medida
+                </Button>
+              </div>
             </div>
           </div>
         </Reveal>

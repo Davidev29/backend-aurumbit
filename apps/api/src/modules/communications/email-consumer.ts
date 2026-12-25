@@ -1,11 +1,8 @@
 import type { TemplateName } from './email-templates';
 
-// Consumidor de eventos de domínio → e-mail (Fase 4).
 // Mapeia `PaymentConfirmed/Failed`, `SubscriptionCancelled`, `LicenseIssued`,
 // `LicenseRenewed` e `BonusGranted` para `communications.email.requested.v1`.
 // Nesta fase os produtores (billing core) podem estar ausentes (workstream
-// paralelo): a emissão aqui é STUB — constrói o envelope `email.requested`
-// (função pura, sem I/O) a partir de eventos stub em teste; o enqueue real
 // na fila `comm.email.send` é feito pelo boot dos workers (outro workstream)
 // via `toSendJob`. Sem billing core, sem escrita cross-schema.
 

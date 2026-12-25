@@ -88,7 +88,6 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // ── Modo stub (dev sem backend) ──────────────────────────────────────────
   if (!session) {
     return NextResponse.json(
       { code: "UNAUTHORIZED", message: "Não autenticado." },

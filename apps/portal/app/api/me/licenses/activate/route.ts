@@ -132,7 +132,6 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Stub: ativa a primeira licença ativa local (sem token real).
   const usable = MOCK_MY_LICENSES.filter((l) => l.status === "active" || l.status === "grace");
   const picked =
     (body.productId ? usable.find((l) => l.productId === body.productId) : undefined) ?? usable[0];

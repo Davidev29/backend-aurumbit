@@ -113,8 +113,6 @@ const REFUND_SELECT = {
 
 type InvoiceRow = Prisma.BillingInvoiceGetPayload<{ select: typeof INVOICE_SELECT }>;
 
-// Fase 8: intervalos comerciais (espelham products.ProductPlan.billingInterval).
-// Validação server-side em Subscription/Invoice/checkout (ROADMAP Fase 8).
 export const BILLING_INTERVALS = ['MONTH', 'YEAR', 'ONE_TIME'] as const;
 export type BillingInterval = (typeof BILLING_INTERVALS)[number];
 
@@ -131,7 +129,6 @@ function assertBillingInterval(v: unknown, where: string): asserts v is BillingI
 // idempotentes por eventId.
 export const BILLING_OUTBOX_AGGREGATES = ['Payment', 'Invoice', 'Subscription', 'Refund'] as const;
 
-// Fase 4 — Billing core. Persistência via Prisma/SQLite (schema único,
 // models billing.*); sem acesso a outros domínios. Toda mutação insere o
 // OutboxEvent na mesma transação (relay publica; consumidores idempotentes
 // por eventId).
@@ -386,7 +383,6 @@ export class BillingService {
     });
   }
 
-  // -- Checkout pós-pagamento real (Fase 8) -------------------------------
   // Cria invoice PENDING idempotente por orderId (UNIQUE) e devolve a sessão
   // PENDING — nunca `done`: a licença só nasce no PaymentConfirmed
   // (issueFromPayment, lado licensing). Reaproveita createInvoice +

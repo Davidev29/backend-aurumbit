@@ -6,7 +6,6 @@ import { emitSecurityEvent, getSecurityEventSink } from '../audit/security-event
 import { detectCloneSuspect } from './clone-policy';
 import { computeDeviceHash, decryptLabel, encryptLabel, hashIp, isValidDeviceHash, maskIp24, normalizeIp } from './device-hash';
 
-// Serviço de devices da licença (Fase 3, PROJECT.md §§1/4, REQUIREMENTS.md §2).
 // Enforcement do limite no backend com COUNT dentro da transação Prisma/SQLite
 // (o escritor é serializado pelo banco; a leitura da licença acontece na mesma
 // transação do COUNT/INSERT).
@@ -487,7 +486,6 @@ export class DevicesService {
       });
       return toDeviceView(mapDevice(upd));
     });
-    // E7 (Fase 9): bloqueio efetivado — trilha best-effort (fora da tx; decisão inalterada).
     void emitSecurityEvent(getSecurityEventSink(), {
       type: 'DEVICE_BLOCKED',
       entity: 'license',
@@ -578,7 +576,6 @@ export class DevicesService {
             at: now.toISOString(),
           },
         });
-        // E7 (Fase 9): clone suspeito — trilha best-effort (só sinais; decisão inalterada).
         void emitSecurityEvent(getSecurityEventSink(), {
           type: 'CLONE_SUSPECT',
           entity: 'license',

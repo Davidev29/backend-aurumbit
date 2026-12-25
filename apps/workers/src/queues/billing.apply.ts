@@ -1,4 +1,3 @@
-// Consumidor `billing.webhook.apply` (webhook + RECONCILIATION, Fase 4).
 // - `jobId = eventId` na produção (ver billing.queues applyJobOptions).
 // - Envelope inválido → DLQ direto (poison; retry não ajuda).
 // - `kind=webhook` → POST /v1/billing/webhooks/apply { externalId }

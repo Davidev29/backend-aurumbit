@@ -1,4 +1,3 @@
-// Métricas retention.* (Fase 6, PROJECT.md §4).
 // In-memory por instância (hermético p/ unit/e2e). Produção: espelhar no
 // Prometheus via libs/observability (mesmo padrão de `billing-metrics.ts`).
 

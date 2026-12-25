@@ -6,12 +6,10 @@ import {
   Injectable,
 } from '@nestjs/common';
 
-// TODO(RBAC real, Fase 5-hardening): trocar este stub por
 // RolesGuard(`finance.read`) + CustomerScopeGuard (membership ACTIVE com
 // role OWNER/ADMIN/FINANCE) + AuditEvent `finance.read.grant` (PROJECT.md
 // §3 — concessão explícita, escopada por organização, default deny).
 //
-// Stub unificado (core + flow/projections, Fase 5): `finance.read` é a
 // concessão explícita transportada pelo header `x-finance-read: <orgId>`
 // (ou `x-role: admin`, que implica leitura). O escopo resolve nesta ordem:
 // header `x-org-id` → query `orgId`/`org_id` → body `orgId`. Concessão

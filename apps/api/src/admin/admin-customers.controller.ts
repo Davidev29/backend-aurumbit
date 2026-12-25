@@ -3,13 +3,11 @@ import { CustomerPipelineService } from '../modules/customers/customer-pipeline.
 import type { CustomerStage } from '../modules/customers/customer-pipeline.service';
 import { StaffGuard } from '../common/guards/staff.guard';
 
-// Fase 6+ (aditivo): funil de clientes para o admin.
 // `GET /v1/admin/customers` → pipeline prospect → cliente.
 //
 // Exige staff de verdade (`StaffGuard`): role `STAFF_*` no JWT ou e-mail na
 // allowlist `ADMIN_STAFF_EMAILS`. NUNCA confiar só em `x-role: admin` — essa
 // rota devolve PII (e-mail dos titulares) e qualquer cliente do portal tem JWT
-// válido, então o header stub abriria a lista para o público do portal.
 @Controller('admin/customers')
 @UseGuards(StaffGuard)
 export class AdminCustomersController {

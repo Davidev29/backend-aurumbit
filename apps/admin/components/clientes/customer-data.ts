@@ -1,16 +1,3 @@
-import {
-  MOCK_PRODUCTS,
-  mockAuditPage,
-  mockContracts,
-  mockCustomerDetail,
-  mockCustomerPage,
-  mockDevices,
-  mockFinanceFacets,
-  mockInvoicePage,
-  mockLicenses,
-  mockSessions,
-  mockSubscriptionPage,
-} from "@/lib/mocks";
 import type {
   AuditEventView,
   ContractView,
@@ -69,8 +56,7 @@ const blockedOverrides = new Map<string, "active" | "blocked">();
 export function getCustomerStatus(customerId: string): "active" | "blocked" {
   const override = blockedOverrides.get(customerId);
   if (override) return override;
-  const base =
-    registeredCustomers.get(customerId) ?? mockCustomerDetail(customerId);
+  const base = registeredCustomers.get(customerId);
   return base?.status ?? "active";
 }
 
@@ -273,24 +259,15 @@ export function planChargeTrails(
 }
 
 export function getCustomerData(customerId: string): CustomerData | null {
-  const base =
-    registeredCustomers.get(customerId) ?? mockCustomerDetail(customerId);
+  const base = registeredCustomers.get(customerId);
   if (!base) return null;
   const customer = withEffectiveStatus(base);
-  const licenses = mockLicenses(customerId);
-  const devices: CustomerDevice[] = licenses.flatMap((l) =>
-    mockDevices(l.id).map((d) => ({ ...d, licenseId: l.id })),
-  );
-  // Faturas/assinaturas são globais no stub — filtra por cliente (página única ampla).
-  const invoices = mockInvoicePage({}, null, 100).data.filter((i) => i.customerId === customerId);
-  const subscriptions = mockSubscriptionPage(null, null, 100).data.filter(
-    (s) => s.customerId === customerId,
-  );
-  const corrIds = new Set(invoices.map((i) => i.correlationId));
-  const licenseIds = new Set(licenses.map((l) => l.id));
-  const backendAudit = mockAuditPage({}, null, 200).data.filter(
-    (e) => corrIds.has(e.correlationId) || (e.resource === "license" && licenseIds.has(e.resourceId)),
-  );
+  // Sub-recursos sem endpoint real no BFF/backend ainda → vazios (sem mock).
+  const licenses: LicenseView[] = [];
+  const devices: CustomerDevice[] = [];
+  const invoices: InvoiceView[] = [];
+  const subscriptions: SubscriptionView[] = [];
+  const backendAudit: AuditEventView[] = [];
   const sessionAudit: AuditEventView[] = listSessionTrails(customerId).map((t) => ({
     id: t.id,
     actor: "operador (sessão)",
@@ -306,9 +283,9 @@ export function getCustomerData(customerId: string): CustomerData | null {
   );
   return {
     customer,
-    contracts: mockContracts(customerId),
+    contracts: [] as ContractView[],
     licenses,
-    sessions: mockSessions(customerId),
+    sessions: [] as SessionView[],
     devices,
     invoices,
     subscriptions,
@@ -356,9 +333,10 @@ export interface CustomerListParams {
   limit?: number;
 }
 
-const PRODUCT_CODE_TO_NAME = new Map(
-  MOCK_PRODUCTS.map((p) => [p.code, p.name]),
-);
+// Nome exibível de produto: quando existir contrato/assinatura o backend envia
+// o nome junto do recurso; sem catálogo local não há o que mapear (nunca um
+// nome inventado).
+const PRODUCT_CODE_TO_NAME = new Map<string, string>();
 
 function productDisplayNameOfLicense(productId: string | undefined): string | null {
   if (!productId) return null;
@@ -386,13 +364,7 @@ export function getCustomerProducts(customerId: string): string[] {
 /** Opções do filtro por produto (catálogo + facetas financeiras + uso real). */
 export function listCustomerProducts(): string[] {
   const names = new Set<string>();
-  for (const p of MOCK_PRODUCTS) names.add(p.name);
-  try {
-    for (const p of mockFinanceFacets().products) names.add(p);
-  } catch {
-    /* facetas indisponíveis — catálogo basta */
-  }
-  // Inclui produtos de todos os clientes conhecidos (mocks + sessão).
+  // Só produtos de clientes reais conhecidos (nunca catálogo fictício).
   for (const c of allKnownCustomers()) {
     for (const n of getCustomerProducts(c.id)) names.add(n);
   }
@@ -403,12 +375,9 @@ function allKnownCustomers(): CustomerDetail[] {
   const session = Array.from(registeredCustomers.values()).sort((a, b) =>
     a.createdAt < b.createdAt ? 1 : -1,
   );
-  const base = mockCustomerPage("", null).data
-    .map((s: CustomerSummary) => registeredCustomers.get(s.id) ?? mockCustomerDetail(s.id))
-    .filter((c): c is CustomerDetail => !!c);
   const seen = new Set<string>();
   const merged: CustomerDetail[] = [];
-  for (const c of [...session, ...base]) {
+  for (const c of session) {
     if (seen.has(c.id)) continue;
     seen.add(c.id);
     merged.push(withEffectiveStatus(c));

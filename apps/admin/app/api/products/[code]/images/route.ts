@@ -4,7 +4,8 @@ import { upstreamAuthHeaders } from "@/lib/api/upstream";
 import type { ProductImage } from "@/lib/types";
 
 const API_INTERNAL_URL = process.env.API_INTERNAL_URL;
-const MAX_BYTES = 5 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
 
 interface NestImage {
   id?: string;
@@ -18,8 +19,9 @@ interface NestImage {
 function toProductImage(code: string, img: NestImage): ProductImage {
   return {
     id: typeof img.id === "string" ? img.id : "",
-    name: img.originalName ?? img.filename ?? "imagem",
+    name: img.originalName ?? img.filename ?? "mídia",
     size: img.size ?? 0,
+    mime: img.mime,
     previewUrl: `/api/products/${encodeURIComponent(code)}/images/${encodeURIComponent(img.id ?? "")}`,
     sessao: false,
   };
@@ -30,8 +32,8 @@ function toProductImage(code: string, img: NestImage): ProductImage {
  * - `GET` lista (`GET /v1/products/:code` já inclui `images`; aqui normalizado
  *   p/ `ProductImage` com `previewUrl` no proxy do BFF — mesma origem,
  *   CSP `img-src 'self'`).
- * - `POST` recebe multipart (`file`, image/* ≤ 5MB) e repassa ao Nest
- *   (`POST /v1/products/:code/images`). Stub: 501 honesto (sem backend não há
+ * - `POST` recebe multipart (`file`, image/* ≤ 5MB ou video/* ≤ 50MB) e
+ *   repassa ao Nest (`POST /v1/products/:code/images`). Stub: 501 honesto (sem backend não há
  *   onde persistir bytes — sessão guarda só metadados).
  * Escrita exige `product.manage` (UI gate + backend 403).
  */
@@ -78,15 +80,16 @@ export async function POST(req: NextRequest, { params }: { params: { code: strin
       { status: 422 },
     );
   }
-  if (!file.type.startsWith("image/")) {
+  if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) {
     return NextResponse.json(
-      { code: "UNPROCESSABLE", message: "Apenas imagens (image/*)." },
+      { code: "UNPROCESSABLE", message: "Apenas imagens ou vídeos (image/*, video/*)." },
       { status: 422 },
     );
   }
-  if (file.size > MAX_BYTES) {
+  const isVideo = file.type.startsWith("video/");
+  if (file.size > (isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES)) {
     return NextResponse.json(
-      { code: "UNPROCESSABLE", message: "Imagem até 5 MB." },
+      { code: "UNPROCESSABLE", message: isVideo ? "Vídeo até 50 MB." : "Imagem até 5 MB." },
       { status: 422 },
     );
   }

@@ -3,9 +3,7 @@ import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import { observeHttpRequest } from './metrics-registry';
 
-// Interceptor global (Fase 6): alimenta `http_requests_total` +
 // `http_request_duration_seconds` em todas as rotas. Sem regra de negócio:
-// mede método/rota/status/duração. Rota normalizada a partir do path do
 // controller (`route.path`) com fallback para o pathname da URL.
 @Injectable()
 export class HttpMetricsInterceptor implements NestInterceptor {

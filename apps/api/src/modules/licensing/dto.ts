@@ -13,7 +13,6 @@ import {
   MinLength,
 } from 'class-validator';
 
-// DTOs Fase 3 — unificados (reparo Licensing 2026-10-10).
 //
 // DECISÃO DE PADRÃO (documentada p/ auditoria):
 // - TS canônico em camelCase; fio (JSON/query) em snake_case via

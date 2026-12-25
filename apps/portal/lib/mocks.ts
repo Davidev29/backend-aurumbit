@@ -74,7 +74,6 @@ export const MOCK_CATALOG: ProductView[] = [
     gallery: [],
     category: "Profissional",
     tags: ["funciona-sem-internet", "3-computadores", "atendimento-prioritario"],
-    // STUB (A-MOCK-001) — slugs de `PLATFORM_IDS`; a verdade é o banco.
     platforms: ["windows", "macos", "linux"],
     deliveryMode: "OFFLINE",
     createdAt: "2026-09-01T12:00:00.000Z",
@@ -131,7 +130,6 @@ export const MOCK_CATALOG: ProductView[] = [
     gallery: [],
     category: "Essencial",
     tags: ["funciona-sem-internet", "1-computador", "ajuda-em-portugues"],
-    // STUB (A-MOCK-001) — slugs de `PLATFORM_IDS`; a verdade é o banco.
     platforms: ["windows", "macos", "web"],
     deliveryMode: "OFFLINE",
     createdAt: "2026-09-15T12:00:00.000Z",
@@ -172,9 +170,7 @@ export const MOCK_CATALOG: ProductView[] = [
     gallery: [],
     category: "Enterprise",
     tags: ["funciona-offline", "50-computadores", "gerente-dedicado"],
-    // STUB (A-MOCK-001) — slugs de `PLATFORM_IDS`; a verdade é o banco.
     platforms: ["windows", "macos", "linux", "web"],
-    // Única linha HYBRID do stub, de propósito: a entrada "funciona offline e
     // sincroniza com o servidor" precisa existir para o caminho de UI
     // (`Offline · + sincronização`) ser exercitado na landpage.
     deliveryMode: "HYBRID",

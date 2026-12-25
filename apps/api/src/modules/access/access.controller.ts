@@ -3,7 +3,6 @@ import { AccessCheckService } from './access-check.service';
 import { CheckAccessQueryDto, CheckBatchDto } from './dto';
 
 // Leitura quente do acesso. Pública nesta fase (chamada server-to-server pelo
-// licensing/billing); TODO(Fase 2-auth): exigir service-token/JWT.
 @Controller('access')
 export class AccessController {
   constructor(private readonly checks: AccessCheckService) {}

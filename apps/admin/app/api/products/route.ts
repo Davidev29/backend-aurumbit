@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { upstreamAuthHeaders, upstreamAuthJsonHeaders } from "@/lib/api/upstream";
-import { mockCreateProduct, mockProductPage } from "@/lib/mocks";
 import {
   PRODUCT_DELIVERY_MODES,
   PRODUCT_PLATFORM_IDS,
@@ -25,7 +24,6 @@ function slugifyBase(name: string): string {
 }
 
 function upstreamUnavailable(): NextResponse {
-  // DS §11 (anti-mock): falha real NUNCA cai em stub silencioso.
   return NextResponse.json(
     { code: "UPSTREAM_UNAVAILABLE", message: "Backend indisponível. Tente novamente." },
     { status: 502 },
@@ -41,12 +39,10 @@ function normalizeDeliveryMode(value: unknown): ProductDeliveryMode {
 
 /**
  * BFF `GET /api/products?q=&cursor=` → Nest `GET /v1/products` (catálogo).
- * Stub: `mockProductPage` (filtro por nome, cursor por id).
  * Normaliza o upstream (array puro, sem `plans`/`gallery`) p/ `Page<ProductView>`:
  * - anexa planos vigentes (`GET /v1/plans?status=ALL`, 1 chamada p/ a lista);
  * - filtra por `q` (nome/código/slug — o Nest ignora o parâmetro);
  * - `gallery` segue vazia na lista (detalhe compõe via `[code]`).
- * TODO(backend pronto): remover stub — proxy integral abaixo assume.
  */
 export async function GET(req: NextRequest) {
   const session = req.cookies.get("aurum_session")?.value ?? "";
@@ -129,7 +125,8 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.json(
-    mockProductPage(q.get("q") ?? "", q.get("cursor"), Number(q.get("limit")) || 20),
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
   );
 }
 
@@ -198,7 +195,6 @@ export async function POST(req: NextRequest) {
   }
   // Plataformas: >= 1 slug do catálogo, fail-closed MESMO que o Nest
   // (`@IsIn(PLATFORM_IDS, {each:true})`). O banco aceita `{}` (default) p/
-  // não quebrar produto legado, mas criar produto SEM plataforma declarada é
   // erro de negócio: a landpage não consegue filtrar/mostrar nada. Mensagem
   // aqui é pt-BR (o Nest devolveria o array de `message` do class-validator).
   if (!Array.isArray(body.platforms) || body.platforms.length === 0) {
@@ -232,7 +228,7 @@ export async function POST(req: NextRequest) {
       "Idempotency-Key": key,
     };
     try {
-      // O Nest exige code/slug — deriva como o stub quando omitidos.
+      // O Nest exige code/slug — deriva quando omitidos.
       // Convenção canônica: code UPPER_SNAKE (ex. AURUM_TERMINAL, ver
       // prisma/products/schema.prisma) + slug lower-kebab. Sem toLowerCase
       // cego no code (case-sensitive no PG: WHERE code=$1).
@@ -298,37 +294,19 @@ export async function POST(req: NextRequest) {
           planWarnings.push({ interval: c.interval, code: "UPSTREAM_UNAVAILABLE" });
         }
       }
-      return NextResponse.json({ ...(createdData as Record<string, unknown>), plans, planWarnings }, { status: 201 });
+      return NextResponse.json(
+        { ...(createdData as Record<string, unknown>), plans, planWarnings, gallery: [] },
+        { status: 201 },
+      );
     } catch {
       return upstreamUnavailable();
     }
   }
 
-  try {
-    const product = mockCreateProduct({
-      name,
-      code: typeof body.code === "string" ? body.code : undefined,
-      slug: typeof body.slug === "string" ? body.slug : undefined,
-      description: typeof body.description === "string" ? body.description : undefined,
-      machinesAllowed: body.machinesAllowed as number,
-      platforms,
-      deliveryMode,
-      monthlyPriceCents: (body.monthlyPriceCents as number | null | undefined) ?? null,
-      annualPriceCents: (body.annualPriceCents as number | null | undefined) ?? null,
-      gallery: Array.isArray(body.gallery)
-        ? (body.gallery as Array<{ name: string; size: number }>)
-        : [],
-    });
-    return NextResponse.json(product, { status: 201 });
-  } catch (err) {
-    if ((err as { code?: string }).code === "CONFLICT") {
-      return NextResponse.json(
-        { code: "CONFLICT", message: "product code/slug já existe" },
-        { status: 409 },
-      );
-    }
-    throw err;
-  }
+  return NextResponse.json(
+    { code: "UPSTREAM_MISSING", message: "API não configurada (API_INTERNAL_URL ausente)." },
+    { status: 502 },
+  );
 }
 
 function newKey(): string {

@@ -404,7 +404,6 @@ export class CustomersService {
     return p.vigenciaFim === null || p.vigenciaFim.getTime() > Date.now();
   }
 
-  // TODO(Fase 4): consumir evento PaymentConfirmed (billing) e ativar vigência.
   // Hook previsto (não implementar agora):
   //   async handlePaymentConfirmed(evt: {
   //     eventId: string; identityId?: string; organizationId?: string;

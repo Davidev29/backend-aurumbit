@@ -4,15 +4,21 @@ import type { ButtonHTMLAttributes } from "react";
 import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/cn";
 
-type Variant = "primary" | "secondary" | "destructive" | "ghost" | "icon";
+type Variant = "primary" | "secondary" | "destructive" | "ghost" | "quiet" | "icon";
 type Size = "lg" | "md" | "sm";
 
 const variants: Record<Variant, string> = {
-  primary: "bg-accent text-accentink border border-accent font-semibold hover:brightness-110",
-  secondary: "bg-bg2 text-text1 border border-line2 hover:border-line3",
-  destructive: "bg-dangersoft text-danger border border-danger font-semibold hover:brightness-125",
-  ghost: "bg-transparent text-text1 border border-line2 hover:border-line3",
-  icon: "bg-bg2 text-text1 border border-line2 hover:border-line3 p-0",
+  primary:
+    "bg-accent text-accentink border border-accent font-semibold shadow-1 hover:brightness-110 active:brightness-95",
+  secondary:
+    "bg-bg2 text-text1 border border-line2 hover:border-line3 hover:bg-bg1 active:bg-bg2",
+  destructive:
+    "bg-dangersoft text-danger border border-danger font-semibold hover:brightness-125 active:brightness-95",
+  ghost:
+    "bg-transparent text-text1 border border-line2 hover:border-line3 hover:bg-bg1 active:bg-bg2",
+  quiet:
+    "bg-transparent text-text2 border border-transparent hover:bg-bg2 hover:text-text1 active:bg-bg1",
+  icon: "bg-bg2 text-text1 border border-line2 hover:border-line3 hover:bg-bg1 p-0",
 };
 
 const sizes: Record<Size, string> = {
@@ -68,8 +74,9 @@ export function Button({
       aria-busy={loading || undefined}
       title={title}
       className={cn(
-        "inline-flex items-center justify-center gap-2 rounded-base [font:inherit] cursor-pointer",
-        "transition-transform duration-100 ease-out active:scale-[0.97]",
+        "inline-flex items-center justify-center gap-2 rounded-base [font:inherit] cursor-pointer whitespace-nowrap select-none",
+        "transition-[transform,background-color,border-color,color,filter,box-shadow] duration-100 ease-out",
+        "active:scale-[0.97]",
         "disabled:opacity-45 disabled:cursor-not-allowed disabled:active:scale-100",
         "focus-ring",
         variant === "icon" ? "w-11 h-11" : "w-auto",
@@ -79,7 +86,14 @@ export function Button({
       )}
       {...props}
     >
-      {loading && <Loader2 size={16} strokeWidth={1.75} aria-hidden="true" className="shrink-0 motion-safe:animate-spin motion-reduce:animate-none" />}
+      {loading && (
+        <Loader2
+          size={16}
+          strokeWidth={1.75}
+          aria-hidden="true"
+          className="shrink-0 motion-safe:animate-spin motion-reduce:animate-none"
+        />
+      )}
       {loading ? (loadingLabel ?? children) : children}
     </button>
   );

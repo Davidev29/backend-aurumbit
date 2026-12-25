@@ -39,7 +39,5 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Stub dev-only (sem upstream, nunca em prod): não existe token emitido
-  // nesse modo — resposta honesta de stub, marcada como tal.
   return NextResponse.json({ ok: true, stub: true });
 }

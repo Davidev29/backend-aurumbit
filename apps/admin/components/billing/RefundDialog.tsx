@@ -4,6 +4,7 @@ import { useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { Checkbox } from "@/components/ui/Choice";
 import { Field } from "@/components/ui/Field";
 import { RequirePerm } from "@/lib/auth/permissions";
 import { refundInvoice } from "@/lib/billing";
@@ -73,19 +74,12 @@ export function RefundDialog({
             />
           </Field>
           <div className="mb-4">
-            <label
-              htmlFor="refund-confirm"
-              className="flex items-center gap-2 min-h-[44px] cursor-pointer text-body text-text1"
-            >
-              <input
-                id="refund-confirm"
-                type="checkbox"
-                className="h-5 w-5 accent-accent"
-                checked={confirmed}
-                onChange={(e) => setConfirmed(e.target.checked)}
-              />
-              Confirmo o estorno e entendo que é auditado
-            </label>
+            <Checkbox
+              id="refund-confirm"
+              checked={confirmed}
+              onChange={setConfirmed}
+              label="Confirmo o estorno e entendo que é auditado"
+            />
           </div>
           {error && (
             <p className="flex items-center gap-2 text-callout text-danger" role="alert">

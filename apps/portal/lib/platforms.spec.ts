@@ -12,7 +12,6 @@ import {
 
 // Contratos de exibição da vitrine (T5-2 do CORRECTION-PLAN-02). Estes testes
 // travam a semântica FAIL-SOFT em dois pontos que já foram bug real:
-// (1) entrada podre (cache velho/stub/API atrasada) NUNCA vira plataforma na
 // tela; (2) `[]` significa "nenhuma declarada" — NUNCA "todas".
 // Se alguém "consertar" a normalização aceitando slug desconhecido, isto quebra.
 describe("normalizePlatforms (fail-soft)", () => {
