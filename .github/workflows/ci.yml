@@ -208,9 +208,10 @@ jobs:
           # Sem isto, com format sarif a action apaga o filtro de severidade e
           # o gate falha em LOW/MEDIUM. Gate = HIGH,CRITICAL por desenho.
           limit-severities-for-sarif: true
-          # A action monta o ignore via TRIVY_IGNOREFILE; sem este input o
           # .trivyignore da raiz não é lido no CWD dela (ver PHASE-9-REPORT).
           trivyignores: .trivyignore
+          # docs/knowledge-v2 é DEV-ONLY (não vai pra prod): ignora seus lockfiles.
+          skip-dirs: docs/knowledge-v2
       - uses: github/codeql-action/upload-sarif@v3
         if: always()
         with:
