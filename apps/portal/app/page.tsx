@@ -76,12 +76,16 @@ export default async function LandingPage() {
     try {
       products = await fetchCatalogFromUpstream(resolved.base);
     } catch {
-      if (process.env.NODE_ENV === "production") throw new Error("Falha ao carregar catálogo do backend.");
-      // fallback local em dev quando API indisponível
+      if (process.env.NODE_ENV === "production" && process.env.NEXT_PHASE !== "phase-production-build") {
+        throw new Error("Falha ao carregar catálogo do backend.");
+      }
+      // fallback local em dev/build quando API indisponível
       products = mockCatalogPage("", null).data;
     }
   } else if (resolved.kind === "missing") {
-    if (process.env.NODE_ENV === "production") throw new Error("API_INTERNAL_URL não configurada.");
+    if (process.env.NODE_ENV === "production" && process.env.NEXT_PHASE !== "phase-production-build") {
+      throw new Error("API_INTERNAL_URL não configurada.");
+    }
     products = mockCatalogPage("", null).data;
   }
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://aurumbit.com";
